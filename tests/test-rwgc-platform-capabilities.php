@@ -182,6 +182,21 @@ rwgc_cap_assert(
 	'price adjust is not an mcp tool',
 	! in_array( 'reactwoo/commerce-price-adjust', $tool_names, true )
 );
+$ability_meta = RWGC_WP_Abilities_Adapter::ability_meta();
+rwgc_cap_assert(
+	'ability meta flags mcp.public',
+	isset( $ability_meta['mcp']['public'] ) && true === $ability_meta['mcp']['public']
+);
+rwgc_cap_assert(
+	'ability meta keeps show_in_rest',
+	isset( $ability_meta['show_in_rest'] ) && true === $ability_meta['show_in_rest']
+);
+rwgc_cap_assert(
+	'ability meta stays read-only',
+	! empty( $ability_meta['annotations']['readonly'] )
+	&& empty( $ability_meta['annotations']['destructive'] )
+	&& ! empty( $ability_meta['annotations']['idempotent'] )
+);
 $list_schema = RWGC_WP_Abilities_Adapter::input_schema( 'reactwoo/list-capabilities' );
 rwgc_cap_assert( 'list tool schema is an object', isset( $list_schema['type'] ) && 'object' === $list_schema['type'] );
 rwgc_cap_assert(

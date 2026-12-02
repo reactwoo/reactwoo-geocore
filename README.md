@@ -32,6 +32,7 @@ Geo Core must be active before any satellite or GeoCore Pro feature runs. Satell
 - `RWGC_Rule_Evaluator` portable targeting with fail-closed evaluation for archived/missing rules
 - ReactWoo Geo platform admin shell (Overview, Targeting, Commerce, Insights, Integrations, Settings)
 - Satellite updater framework (`RWGC_Satellite_Updater`) and suite hooks — see `docs/GEO_SUITE_HOOKS.md`
+- On WordPress 6.9+: three read-only Abilities API tools (`reactwoo/list-capabilities`, `reactwoo/describe-capability`, `reactwoo/site-context`), flagged `meta.mcp.public` so the WordPress MCP Adapter default server can list them. They require `manage_options` and do not change settings or content. Capability IDs are not registered as tools.
 
 ### In Progress
 

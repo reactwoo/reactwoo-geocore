@@ -25,6 +25,7 @@ Included:
 * Free A/B tests, with no test limit: a Gutenberg A/B Test block, an Elementor variant control, and the [rwgc_ab] shortcode. One view and one conversion are counted per visitor. Those totals are stored on your site as a daily count per arm. The visitor's IP address is not stored
 * Visibility rules for country and country groups, in Elementor, the block editor, and reusable rules
 * PHP helpers for themes and other plugins
+* On WordPress 6.9 or later, three read-only WordPress Abilities that let a site administrator list installed ReactWoo capabilities, describe one capability, and read site context. When the WordPress MCP Adapter is installed, those abilities are listed for that administrator's MCP client. They only read information and do not change settings or content
 
 Optional add-ons are separate plugins. Geo Core keeps working when they are not installed. Geo Core Pro adds device, language, schedule, campaign, visitor, page, weather, audience, and full-page version targeting. Geo Commerce and WHMCS Bridge can use this plugin as their country source. Those products update themselves.
 
@@ -227,7 +228,7 @@ Recent releases are listed here. Older notes: https://github.com/reactwoo/reactw
 * Fix: list-capabilities and site-context abilities accept calls with no input
 
 = 1.9.17 =
-* Administrators on WordPress 6.9+ can list ReactWoo capabilities, describe one capability, and read which satellites are licensed. These three tools are visible to MCP clients. Pricing, experiments, and other actions are not tools.
+* Administrators on WordPress 6.9+ can list ReactWoo capabilities, describe one capability, and read which satellites are licensed. These three tools are registered with the WordPress Abilities API. Pricing, experiments, and other actions are not tools.
 
 = 1.9.16 =
 * Status messages and MaxMind archive cleanup use WordPress text and filesystem helpers.
@@ -398,7 +399,7 @@ Updated bundled composer/ca-bundle to 1.6.0
 Fix: list-capabilities and site-context abilities accept calls with no input
 
 = 1.9.17 =
-WordPress 6.9+ administrators get three read-only ReactWoo tools for MCP. Country detection and visibility rules are unchanged.
+WordPress 6.9+ administrators get three read-only ReactWoo tools on the WordPress Abilities API. Country detection and visibility rules are unchanged.
 
 = 1.9.16 =
 Status messages and MaxMind archive cleanup use WordPress text and filesystem helpers.

@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 - A missing REST cookie nonce is ignored only when WordPress is serving `POST /reactwoo-geocore/v1/ab/event`. Any other REST route keeps that check, including when the event path appears only in the query string. A logged-in browser can still record a view or conversion from a cached page.
 
+### Changed
+- The three read-only WordPress Abilities (`reactwoo/list-capabilities`, `reactwoo/describe-capability`, and `reactwoo/site-context`) set `meta.mcp.public`, so the WordPress MCP Adapter's default server lists them for a site administrator. Permission is still `manage_options`. Capability IDs such as `commerce.price.adjust` are still not registered as tools. The 1.9.17 readme line that said the tools were already visible to MCP clients has been corrected.
+
 ### Fixed
 - Saving a page that contains a Gutenberg A/B block, or a Gutenberg experience slot, no longer strips backslashes from the rest of the page. The sync writes the serialized blocks back with `wp_slash()`, because `wp_update_post()` unslashes array input. Block serialization uses those backslashes for `&`, `<`, `>`, and `--` in attributes, and for characters such as `\` in the block HTML.
 
@@ -113,7 +116,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.9.17] - 2026-10-20
 
 ### Added
-- WordPress 6.9+ Abilities (MCP) exposes three read-only admin tools: list capabilities, describe one capability, and read site context (Geo ready, licensed satellites, active experiences). Conditions and actions stay on the Decision Runtime.
+- WordPress 6.9+ Abilities API registers three read-only admin tools: list capabilities, describe one capability, and read site context (Geo ready, licensed satellites, active experiences). Conditions and actions stay on the Decision Runtime.
 
 ## [1.9.16] - 2026-10-19
 
