@@ -25,7 +25,7 @@ Included:
 * Free A/B tests, with no test limit: a Gutenberg A/B Test block, an Elementor variant control, and the [rwgc_ab] shortcode. One view and one conversion are counted per visitor. Those totals are stored on your site as a daily count per arm. The visitor's IP address is not stored
 * Visibility rules for country and country groups, in Elementor, the block editor, and reusable rules
 * PHP helpers for themes and other plugins
-* On WordPress 6.9 or later, three read-only WordPress Abilities that let a site administrator list installed ReactWoo capabilities, describe one capability, and read site context. When the WordPress MCP Adapter is installed, those abilities are listed for that administrator's MCP client. They only read information and do not change settings or content
+* On WordPress 6.9 or later, three read-only WordPress Abilities that list installed ReactWoo capabilities, describe one capability, and read site context. When the WordPress MCP Adapter is installed, its MCP clients can list these abilities and administrators can run them. They only read information and do not change settings or content
 
 Optional add-ons are separate plugins. Geo Core keeps working when they are not installed. Geo Core Pro adds device, language, schedule, campaign, visitor, page, weather, audience, and full-page version targeting. Geo Commerce and WHMCS Bridge can use this plugin as their country source. Those products update themselves.
 
