@@ -2,8 +2,10 @@
 /**
  * Optional bridge from ReactWoo capabilities → WordPress Abilities API (WP 6.9+).
  *
- * Internal registry remains authoritative. MCP clients see three read-only admin
- * tools. Conditions and actions stay on the Decision Runtime.
+ * Internal registry remains authoritative. Three read-only admin tools are
+ * registered with the WordPress Abilities API and flagged mcp.public so the
+ * WordPress MCP Adapter default server can list them. Conditions and actions
+ * stay on the Decision Runtime.
  *
  * @package ReactWoo_Geo_Core
  */
@@ -111,14 +113,7 @@ final class RWGC_WP_Abilities_Adapter {
 					unset( $input );
 					return self::permission_check();
 				},
-				'meta'                => array(
-					'annotations'  => array(
-						'readonly'    => true,
-						'destructive' => false,
-						'idempotent'  => true,
-					),
-					'show_in_rest' => true,
-				),
+				'meta'                => self::ability_meta(),
 			);
 
 			/**
@@ -135,6 +130,29 @@ final class RWGC_WP_Abilities_Adapter {
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WP core API when present.
 			wp_register_ability( $name, $args );
 		}
+	}
+
+	/**
+	 * Shared ability meta for the three discovery tools.
+	 *
+	 * `mcp.public` is the flag the WordPress MCP Adapter's default server uses
+	 * to list an ability. `show_in_rest` remains so the same tools are available
+	 * at the Abilities REST route. Permission is unchanged (`manage_options`).
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function ability_meta() {
+		return array(
+			'annotations'  => array(
+				'readonly'    => true,
+				'destructive' => false,
+				'idempotent'  => true,
+			),
+			'show_in_rest' => true,
+			'mcp'          => array(
+				'public' => true,
+			),
+		);
 	}
 
 	/**
