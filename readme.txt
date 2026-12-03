@@ -4,11 +4,11 @@ Tags: geo, geolocation, country, location, block
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 1.9.29
+Stable tag: 1.9.30
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Country-targeted content and free A/B tests. Detect a visitor's country, then show it with shortcodes, blocks, and rules.
+Country-targeted content and free A/B tests from your own GeoLite2 database. MCP agent friendly: read-only WordPress Abilities on WP 6.9+.
 
 == Description ==
 
@@ -168,6 +168,10 @@ Off by default. An administrator must enable “Share anonymous experience event
 == Changelog ==
 
 Recent releases are listed here. Older notes: https://github.com/reactwoo/reactwoo-geocore/blob/main/CHANGELOG.md and the history of this file on GitHub.
+
+= 1.9.30 =
+* Changed: the three read-only WordPress Abilities are now flagged as public for the WordPress MCP Adapter's default server, so its MCP clients can list them. Only administrators can run them. The older readme line that said they were already visible has been corrected.
+* Fixed: saving a page that contains an A/B Test block or an Experience Slot block no longer strips backslashes from the rest of the page.
 
 = 1.9.29 =
 * Security: hardened REST request validation for the A/B event endpoint.
@@ -361,6 +365,9 @@ Recent releases are listed here. Older notes: https://github.com/reactwoo/reactw
 * **Gate D:** Request-time Decision Runtime evaluates the cached Cloud manifest for Experience Slots. Portal `op`/`type` conditions alias to `operator`/`capability`. No Cloud HTTP on the visitor path.
 
 == Upgrade Notice ==
+
+= 1.9.30 =
+Fixes backslashes being stripped when a page with an A/B Test or Experience Slot block is saved, and lets MCP clients list the read-only Abilities.
 
 = 1.9.29 =
 Security: hardened REST request validation for the A/B event endpoint.
