@@ -8,7 +8,7 @@ Stable tag: 1.9.30
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Country-targeted content and free A/B tests from your own GeoLite2 database. MCP agent friendly: read-only WordPress Abilities on WP 6.9+.
+Country-targeted content and free A/B tests from your own GeoLite2 database. Read-only WordPress Abilities (WP 6.9+) for the MCP Adapter.
 
 == Description ==
 
