@@ -2,7 +2,7 @@
 Contributors: reactwoo
 Tags: geo, geolocation, country, location, block
 Requires at least: 6.2
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 8.1
 Stable tag: 1.9.30
 License: GPLv2 or later

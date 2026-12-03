@@ -188,8 +188,9 @@ PROHIBITED_FILE = re.compile(r"\.(phar|sh|zip|gz|tgz|rar|tar|7z)$", re.I)
 UPDATE_URI = re.compile(r"^(https?://)?(wordpress\.org|w\.org)/plugins?/([^/]+)/?$", re.I)
 WP_VERSION = re.compile(r"^\d+\.\d(\.\d+)?$")
 PHP_VERSION = re.compile(r"^\d+(\.\d+){1,2}$")
-# Current stable from api.wordpress.org/core/version-check/1.7/ on 2026-10-09.
-WP_CORE_STABLE_BRANCH = 7.1
+# Branch checked against Tested up to. 7.2 (RC4 on api.wordpress.org on 2026-12-03; 7.1.5 is the
+# latest release). Set back to the stable branch if 7.2 is withdrawn.
+WP_CORE_STABLE_BRANCH = 7.2
 
 PLUGIN_HEADERS = {
     "Name": "Plugin Name",
