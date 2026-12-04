@@ -1228,6 +1228,7 @@ class RWGC_Admin {
 			'rwgc_target_provider_classes',
 			array(
 				'RWGC_Target_Provider_Geo',
+				'RWGC_Target_Provider_AI_Referral',
 			)
 		);
 		foreach ( $classes as $class ) {
@@ -1452,6 +1453,7 @@ class RWGC_Admin {
 			'rwgc_target_provider_classes',
 			array(
 				'RWGC_Target_Provider_Geo',
+				'RWGC_Target_Provider_AI_Referral',
 			)
 		);
 		foreach ( $classes as $class ) {

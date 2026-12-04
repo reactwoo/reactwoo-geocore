@@ -17,13 +17,14 @@ class RWGC_Targeting_Rule_Set_Schema {
 	const VERSION = 2;
 
 	/**
-	 * Condition types Geo Core evaluates itself. Everything else is registered by an extension.
+	 * Condition types Geo Core evaluates itself (country, country group and AI assistant referral). Everything else is registered by an extension.
 	 *
 	 * @var string[]
 	 */
 	const FREE_CONDITION_TYPES = array(
 		'country',
 		'country_group',
+		'ai_referral',
 	);
 
 	/**
@@ -90,6 +91,11 @@ class RWGC_Targeting_Rule_Set_Schema {
 				'label'       => __( 'Country group', 'reactwoo-geocore' ),
 				'pro'         => false,
 				'description' => __( 'Named country lists. Leave empty to match all visitors.', 'reactwoo-geocore' ),
+			),
+			'ai_referral'   => array(
+				'label'       => __( 'AI assistant referral', 'reactwoo-geocore' ),
+				'pro'         => false,
+				'description' => __( 'The visit arrived from an AI assistant, judged from this request only. Leave empty to match any AI assistant.', 'reactwoo-geocore' ),
 			),
 		);
 

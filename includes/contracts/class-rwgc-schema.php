@@ -64,6 +64,7 @@ final class RWGC_Schema {
 		'product_category'     => 'commerce.category',
 		'weather_facet'        => 'weather.facet',
 		'returning_visitor'    => 'visitor.returning',
+		'ai_referral'          => 'traffic.ai_referral',
 	);
 
 	/**

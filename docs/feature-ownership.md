@@ -10,6 +10,7 @@ Stored rules, page meta, and legacy identifiers are kept. A condition with no re
 | --- | --- | --- | --- | --- |
 | Country detection, city, region, and currency display | Core | `includes/targeting/providers/class-rwgc-target-provider-geo.php` still resolves those snapshot fields. The registry advertises `country` only. | None | Shortcodes and REST stay. Region, city, and currency are not rule conditions. |
 | Country and country-group visibility | Core | `includes/targeting/class-rwgc-rule-evaluator.php`, `includes/targeting/class-rwgc-targeting-rule-set-schema.php` (`FREE_CONDITION_TYPES`), `assets/js/rwgc-rule-builder.js` | None | Unrestricted. No country, rule, or section cap. |
+| AI assistant referral visibility | Core | `includes/targeting/class-rwgc-ai-referral.php`, `includes/targeting/providers/class-rwgc-target-provider-ai-referral.php`, `eval_ai_referral` in `class-rwgc-rule-evaluator.php`, `FREE_CONDITION_TYPES` | None | Free. Classifies the current request only; opt-in session cookie `rwgc_air`; never reads `rwgc_st` or `rwgc_ft`. See `docs/AI-REFERRAL-TARGETING.md`. |
 | Country targeting in Elementor Classic, Atomic V4, popups, and Gutenberg | Core | Existing Elementor and block controls | None | Stored `egp_*` keys stay. |
 | Shared visitor snapshot for satellites and Decision Cloud | Core | `includes/context/` and `RWGC_Context_Resolver::collect_provider_values()` | Pro may enrich Google entities when entitled | Context collection stays in Core so Optimise and Commerce keep their inputs. |
 | Device, OS, and browser | Pro | Provider class remains for snapshot collection | `RWGCP_Advanced_Conditions::eval_device_type`, provider added by `RWGCP_Bootstrap::filter_target_provider_classes` | Stored rules kept. They match only while Pro is entitled. |
@@ -25,11 +26,11 @@ Stored rules, page meta, and legacy identifiers are kept. A condition with no re
 
 ## Contract
 
-- Core `default_resolvers()` returns `country` and `country_group` only.
+- Core `default_resolvers()` returns `country`, `country_group` and `ai_referral` only.
 - Every other condition type is extension-owned. `preserve_inert_condition()` keeps type, operator, and value when Pro is off.
 - Pro `register_pro_resolvers()` returns the Core map unchanged unless `RWGCP_Bootstrap::is_licensed()`.
 - The shared rule builder reads `extra_fields` from `rwgc_portable_targeting_editor_context`. Pro fills that list when entitled. There is one builder and no second settings screen.
-- Platform capabilities from Core are `geo.country`, `geo.country_group`, and the country visibility action. Pro registers the advanced IDs only when entitled.
+- Platform capabilities from Core are `geo.country`, `geo.country_group`, `traffic.ai_referral`, and the country visibility action. Pro registers the advanced IDs only when entitled.
 
 ## Branches
 

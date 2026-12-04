@@ -30,6 +30,8 @@
     "test:ab-block": "node tests/test-rwgc-ab-block.js",
     "test:returning-visitor": "php tests/test-rwgc-returning-visitor.php",
     "test:ai-snapshot": "php tests/test-rwgc-ai-snapshot.php",
+    "test:ai-referral-js": "node tests/test-rwgc-ai-referral.js",
+    "test:ai-detect-vendor": "php scripts/vendor-ai-detect.php --verify",
     "test:contracts": "php tests/test-rwgc-contracts.php",
     "test:platform-capabilities": "php tests/test-rwgc-platform-capabilities.php",
     "test:decision-runtime": "php tests/test-rwgc-decision-runtime.php",

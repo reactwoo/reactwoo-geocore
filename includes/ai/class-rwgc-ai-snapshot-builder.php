@@ -173,6 +173,7 @@ class RWGC_AI_Snapshot_Builder {
 				'RWGC_Target_Provider_Weather',
 				'RWGC_Target_Provider_Analytics',
 				'RWGC_Target_Provider_Commerce',
+				'RWGC_Target_Provider_AI_Referral',
 			)
 		);
 
