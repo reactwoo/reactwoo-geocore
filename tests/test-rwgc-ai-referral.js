@@ -17,9 +17,10 @@ function assert(cond, msg) {
 }
 
 const catalogue = {
-	hosts: { 'chatgpt.com': 'chatgpt', 'claude.ai': 'claude', 'perplexity.ai': 'perplexity' },
+	hosts: { 'chatgpt.com': 'chatgpt', 'claude.ai': 'claude', 'perplexity.ai': 'perplexity', 'grok.com': 'grok', 'chat.deepseek.com': 'deepseek' },
 	apps: { 'com.openai.chatgpt': 'chatgpt' },
-	utm_sources: { 'chatgpt.com': 'chatgpt', perplexity: 'perplexity' },
+	utm_sources: { 'chatgpt.com': 'chatgpt', perplexity: 'perplexity', grok: 'grok', deepseek: 'deepseek' },
+	paths: { 'x.com/i/grok': 'grok' },
 };
 
 function fakeWindow(opts) {
@@ -67,6 +68,18 @@ assert(api.classify(catalogue, '', 'newsletter') === null, 'unknown utm');
 assert(api.classify(catalogue, '', 'constructor') === null, 'prototype keys are not utm values');
 assert(api.classify(catalogue, 'https://constructor/', '') === null, 'prototype keys are not hosts');
 assert(api.classify(catalogue, 'https://__proto__/', '') === null, '__proto__ host');
+assert(api.classify(catalogue, 'https://grok.com/', '').assistant === 'grok', 'grok.com host');
+assert(api.classify(catalogue, 'https://x.com/i/grok', '').assistant === 'grok', 'x.com/i/grok path');
+assert(api.classify(catalogue, 'https://www.x.com/i/grok/share/1', '').assistant === 'grok', 'www.x.com deeper path');
+assert(api.classify(catalogue, 'https://x.com/i/grok?ref=1', '').assistant === 'grok', 'x.com/i/grok with query');
+assert(api.classify(catalogue, 'https://x.com/', '') === null, 'plain x.com is not Grok');
+assert(api.classify(catalogue, 'https://x.com/home', '') === null, 'x.com home is not Grok');
+assert(api.classify(catalogue, 'https://x.com/i/grokbot', '') === null, 'x.com/i/grokbot is not Grok');
+assert(api.classify(catalogue, 'https://chat.deepseek.com/', '').assistant === 'deepseek', 'deepseek chat host');
+assert(api.classify(catalogue, 'https://deepseek.com/', '') === null, 'deepseek.com company site is not the assistant');
+assert(api.classify(catalogue, '', 'grok').assistant === 'grok', 'utm grok');
+assert(api.classify(catalogue, '', 'deepseek').assistant === 'deepseek', 'utm deepseek');
+assert(api.classify(catalogue, '', 'x.com') === null, 'utm x.com is not Grok');
 assert(api.classify({}, 'https://chatgpt.com/', '') === null, 'empty catalogue');
 assert(api.classify(null, 'https://chatgpt.com/', '') === null, 'null catalogue');
 

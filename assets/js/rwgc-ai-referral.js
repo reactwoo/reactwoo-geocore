@@ -51,7 +51,16 @@
 		if (scheme !== 'http' && scheme !== 'https') {
 			return null;
 		}
-		return { scheme: scheme, host: host };
+		var rest = s.slice(m[0].length);
+		var path = '/';
+		if (rest.charAt(0) === '/') {
+			var end = rest.search(/[?#]/);
+			path = (end === -1 ? rest : rest.slice(0, end)).toLowerCase();
+			if (path.length > 1) {
+				path = path.replace(/\/+$/, '');
+			}
+		}
+		return { scheme: scheme, host: host, path: path };
 	}
 
 	function has(map, key) {
@@ -59,7 +68,8 @@
 	}
 
 	/**
-	 * Same order as the PHP classifier: known utm_source, then referrer host (walking up parent domains), then app.
+	 * Same order as the PHP classifier: known utm_source, then path-qualified hosts, then referrer host
+	 * (walking up parent domains), then an android-app referrer.
 	 */
 	function classify(catalogue, referrer, utmSource) {
 		var cat = catalogue || {};
@@ -74,6 +84,10 @@
 		if (parts.scheme === 'android-app') {
 			return has(cat.apps, parts.host) ? { assistant: cat.apps[parts.host], via: 'app' } : null;
 		}
+		var pathHit = matchPathRule(cat.paths, parts.host, parts.path);
+		if (pathHit) {
+			return pathHit;
+		}
 		var host = parts.host;
 		while (host) {
 			if (has(cat.hosts, host)) {
@@ -84,6 +98,44 @@
 				break;
 			}
 			host = host.slice(dot + 1);
+		}
+		return null;
+	}
+
+	function hostIsOrSubdomainOf(host, ruleHost) {
+		return host === ruleHost || host.slice(-(ruleHost.length + 1)) === '.' + ruleHost;
+	}
+
+	function pathHasPrefix(path, prefix) {
+		if (prefix === '/') {
+			return true;
+		}
+		return path === prefix || path.indexOf(prefix + '/') === 0;
+	}
+
+	/**
+	 * Path-qualified host rules such as x.com/i/grok. Plain x.com does not match.
+	 */
+	function matchPathRule(paths, host, path) {
+		if (!paths || !host) {
+			return null;
+		}
+		for (var key in paths) {
+			if (!has(paths, key)) {
+				continue;
+			}
+			var slash = key.indexOf('/');
+			if (slash <= 0) {
+				continue;
+			}
+			var ruleHost = key.slice(0, slash).toLowerCase();
+			var rulePath = '/' + key.slice(slash).replace(/^\/+/, '');
+			if (!hostIsOrSubdomainOf(host, ruleHost)) {
+				continue;
+			}
+			if (pathHasPrefix(path, rulePath)) {
+				return { assistant: paths[key], via: 'referrer' };
+			}
 		}
 		return null;
 	}
@@ -117,7 +169,7 @@
 	}
 
 	function knownAssistant(catalogue, key) {
-		var groups = ['hosts', 'apps', 'utm_sources'];
+		var groups = ['hosts', 'apps', 'utm_sources', 'paths'];
 		for (var g = 0; g < groups.length; g++) {
 			var map = (catalogue || {})[groups[g]] || {};
 			for (var k in map) {

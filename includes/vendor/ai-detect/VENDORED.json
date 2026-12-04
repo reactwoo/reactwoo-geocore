@@ -1,17 +1,17 @@
 {
-    "library_version": "0.1.0",
+    "library_version": "0.1.1",
     "catalogue_version": "2026.12.04",
-    "source_sha256": "876c9b3c043e20ff672d93ea980fbe8da549024138794863f96442eea0c0ce22",
+    "source_sha256": "13c93d0befa073bc184c3e918e23ae9698acf3668dade5f3fb0b26dc52f7c0d1",
     "namespace": "ReactWoo\\GeoCore\\Vendor\\AiDetect",
     "files": {
         "autoload.php": "6bc4d0402ec4b1f223921b2a96b7fe0bbed943abafb171b2e62bb89078e39a7d",
         "data/assistants.php": "4c973564ef82568be532e5b8b7a1d765a08cdf81e02af5323093e8eb1ef357db",
-        "data/crawlers.php": "23a7c8ccaa040208252c68262ce3dae6c1bb127f88e003a7485501a03fba86c8",
-        "data/referrers.php": "a5e262b151cf59f8656f8d761eceb4d698a678c1dcd85eb0ed5c92d6d91b2b72",
+        "data/crawlers.php": "461fc63caabf48e3c8518e9917e8e17e745a6c1c44f268a5f080b348e69ce69c",
+        "data/referrers.php": "f6d65fba4e827dc90fb91014113677f99637ccc81ab18530ad0c4164580bc730",
         "data/robots-tokens.php": "1b4060263f0d7bf32603257ea77659ace345cbd34a84a5889ce1f8f4b3889a5e",
-        "src/Catalogue.php": "5dc74410574192c776b56a2c66ad9448aa2a9be6e1cfdbd7108609a9a4804f3f",
+        "src/Catalogue.php": "99aa1819600a455bdbdc335e981bbd9283dd2a03c67ee3969cd6be7b0972d11f",
         "src/CrawlerMatch.php": "084faf2d85767556014201c3edaa8aec62e6f9bcef5da9cf83b31e39e55b4847",
-        "src/Detector.php": "35ab4fb55938f1fe061361471cc5fbba4d265062966b04b94229c7d2d4d55940",
+        "src/Detector.php": "63e1dc507941a47d8ce17a872afa1e83a662582b9d7751b46a8e6de236add5aa",
         "src/ReferralMatch.php": "3269a95159b1844bf34c33786e355cb3cb94b15ea2bd7ccb32ca95d92895bd81"
     }
 }

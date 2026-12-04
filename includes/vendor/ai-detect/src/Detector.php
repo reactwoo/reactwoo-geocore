@@ -104,6 +104,11 @@ final class Detector {
 			return null;
 		}
 
+		$path_hit = self::match_path_rule( $cat['paths'] ?? array(), $parts['host'], $parts['path'] );
+		if ( null !== $path_hit ) {
+			return self::referral( $path_hit['assistant'], ReferralMatch::VIA_REFERRER, $path_hit['matched'] );
+		}
+
 		$host = $parts['host'];
 		// Walk up the domain labels: a.b.perplexity.ai, b.perplexity.ai, perplexity.ai.
 		while ( '' !== $host ) {
@@ -117,6 +122,57 @@ final class Detector {
 			$host = substr( $host, $dot + 1 );
 		}
 		return null;
+	}
+
+	/**
+	 * Match a path-qualified host rule (for example x.com/i/grok).
+	 *
+	 * The rule host may be a parent of the request host (www.x.com). The request path must equal the
+	 * rule path or continue with a slash, so /i/grok matches and /i/grokbot does not.
+	 *
+	 * @param array<string, string> $paths Catalogue path rules, key "host/path" => assistant.
+	 * @return array{assistant: string, matched: string}|null
+	 */
+	private static function match_path_rule( array $paths, string $host, string $path ): ?array {
+		if ( array() === $paths || '' === $host ) {
+			return null;
+		}
+		foreach ( $paths as $key => $assistant ) {
+			$key = strtolower( (string) $key );
+			$slash = strpos( $key, '/' );
+			if ( false === $slash || 0 === $slash ) {
+				continue;
+			}
+			$rule_host = substr( $key, 0, $slash );
+			$rule_path = '/' . ltrim( substr( $key, $slash ), '/' );
+			if ( '' === $rule_host || ! self::host_is_or_subdomain_of( $host, $rule_host ) ) {
+				continue;
+			}
+			if ( self::path_has_prefix( $path, $rule_path ) ) {
+				return array(
+					'assistant' => (string) $assistant,
+					'matched'   => $key,
+				);
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * True when $host is $rule_host or a subdomain of it (www.x.com, x.com). notx.com and x.com.evil do not match.
+	 */
+	private static function host_is_or_subdomain_of( string $host, string $rule_host ): bool {
+		return $host === $rule_host || str_ends_with( $host, '.' . $rule_host );
+	}
+
+	/**
+	 * True when $path is $prefix or continues with a slash after it.
+	 */
+	private static function path_has_prefix( string $path, string $prefix ): bool {
+		if ( '/' === $prefix ) {
+			return true;
+		}
+		return $path === $prefix || str_starts_with( $path, $prefix . '/' );
 	}
 
 	/**
@@ -149,7 +205,7 @@ final class Detector {
 	}
 
 	/**
-	 * @return array{scheme: string, host: string}|null
+	 * @return array{scheme: string, host: string, path: string}|null
 	 */
 	private static function parse_referrer( ?string $referrer ): ?array {
 		if ( null === $referrer ) {
@@ -171,9 +227,17 @@ final class Detector {
 		if ( '' === $host ) {
 			return null;
 		}
+		$path = isset( $p['path'] ) ? strtolower( (string) $p['path'] ) : '/';
+		if ( '' === $path || ! str_starts_with( $path, '/' ) ) {
+			$path = '/' . ltrim( $path, '/' );
+		}
+		if ( '/' !== $path ) {
+			$path = rtrim( $path, '/' );
+		}
 		return array(
 			'scheme' => $scheme,
 			'host'   => $host,
+			'path'   => $path,
 		);
 	}
 

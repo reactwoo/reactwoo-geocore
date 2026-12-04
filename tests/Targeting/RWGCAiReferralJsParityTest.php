@@ -2,7 +2,7 @@
 /**
  * The browser classifier (fragment cache mode) must agree with the PHP classifier.
  *
- * Generates cases from the vendored catalogue (every host, app and utm value, with common URL variants) plus
+ * Generates cases from the vendored catalogue (every host, path rule, app and utm value, with common URL variants) plus
  * hand-picked false positives, classifies them in PHP, then asks Node to classify the same inputs.
  */
 
@@ -24,6 +24,18 @@ final class RWGCAiReferralJsParityTest extends TestCase {
 			}
 			$cases[] = array( 'referrer' => "https://{$host}.evil.example/", 'utm' => null );
 			$cases[] = array( 'referrer' => "https://evil{$host}/", 'utm' => null );
+		}
+		foreach ( array_keys( (array) ( $cat['paths'] ?? array() ) ) as $rule ) {
+			$slash = strpos( $rule, '/' );
+			if ( false === $slash ) {
+				continue;
+			}
+			$host = substr( $rule, 0, $slash );
+			$path = substr( $rule, $slash );
+			$cases[] = array( 'referrer' => "https://{$host}{$path}", 'utm' => null );
+			$cases[] = array( 'referrer' => "https://www.{$host}{$path}/share/abc?q=1", 'utm' => null );
+			$cases[] = array( 'referrer' => "https://{$host}/", 'utm' => null );
+			$cases[] = array( 'referrer' => "https://{$host}{$path}bot", 'utm' => null );
 		}
 		foreach ( array_keys( (array) $cat['apps'] ) as $app ) {
 			$cases[] = array( 'referrer' => "android-app://{$app}", 'utm' => null );
@@ -51,6 +63,18 @@ final class RWGCAiReferralJsParityTest extends TestCase {
 			array( 'https://constructor/', null ),
 			array( 'https://__proto__/', null ),
 			array( null, '__proto__' ),
+			array( 'https://x.com/', null ),
+			array( 'https://x.com/home', null ),
+			array( 'https://x.com/i/grok', null ),
+			array( 'https://www.x.com/i/grok/share/1', null ),
+			array( 'https://x.com/i/grokbot', null ),
+			array( 'https://deepseek.com/', null ),
+			array( 'https://chat.deepseek.com/', null ),
+			array( 'https://grok.com/', null ),
+			array( null, 'grok' ),
+			array( null, 'deepseek' ),
+			array( null, 'x.com' ),
+			array( null, 'xai' ),
 		);
 		foreach ( $hand as $h ) {
 			$cases[] = array( 'referrer' => $h[0], 'utm' => $h[1] );
