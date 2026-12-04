@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- The opt-in AI referral session cookie (`rwgc_air`) is set on `template_redirect`, before a classic theme, Elementor, Divi, or Bricks prints the header. Writing it while a visibility rule rendered in the body ran after headers were sent, so the browser never stored the assistant and the next page in the visit did not match. The response that sends the cookie is `private, no-store`. Fragment mode is unchanged.
+
 ## [1.9.31] - 2026-12-04
 
 ### Added
