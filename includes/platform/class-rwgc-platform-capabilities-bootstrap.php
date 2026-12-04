@@ -40,6 +40,7 @@ final class RWGC_Platform_Capabilities_Bootstrap {
 		$core = array(
 			'geo.country'       => __( 'Country', 'reactwoo-geocore' ),
 			'geo.country_group' => __( 'Country group', 'reactwoo-geocore' ),
+			'traffic.ai_referral' => __( 'AI assistant referral', 'reactwoo-geocore' ),
 		);
 
 		foreach ( $core as $id => $label ) {

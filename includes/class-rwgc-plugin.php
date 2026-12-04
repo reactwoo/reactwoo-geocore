@@ -200,6 +200,9 @@ class RWGC_Plugin {
 		require_once RWGC_PATH . 'includes/targeting/providers/class-rwgc-target-provider-weather.php';
 		require_once RWGC_PATH . 'includes/targeting/providers/class-rwgc-target-provider-analytics.php';
 		require_once RWGC_PATH . 'includes/targeting/providers/class-rwgc-target-provider-commerce.php';
+		require_once RWGC_PATH . 'includes/targeting/class-rwgc-ai-referral.php';
+		require_once RWGC_PATH . 'includes/targeting/class-rwgc-ai-referral-cache.php';
+		require_once RWGC_PATH . 'includes/targeting/providers/class-rwgc-target-provider-ai-referral.php';
 	}
 
 	/**
@@ -223,6 +226,8 @@ class RWGC_Plugin {
 		// Settings and migration always available.
 		RWGC_Settings::init();
 		RWGC_Cache::init();
+		RWGC_AI_Referral_Cache::init();
+		RWGC_AI_Referral::init();
 		RWGC_MaxMind::init();
 		RWGC_GeoIP::init();
 		RWGC_Platform_Client::init();

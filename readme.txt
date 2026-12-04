@@ -97,6 +97,10 @@ No. Geo Core runs without WooCommerce. The optional **Geo Commerce** product (se
 
 WordPress.org installations of Geo Core update from WordPress.org. That build does not contact api.reactwoo.com for updates, and it does not update other plugins. The separate ReactWoo release channel (for existing customers) checks api.reactwoo.com for Geo Core only. Commercial add-ons update themselves.
 
+= Does the AI assistant referral rule work behind a page cache? =
+
+Yes, with one limit you should know about. A visit counts as an AI referral from this request's `Referer` header or `utm_source` value only. Many cache layers remove `utm_*` from the query string before WordPress runs (for example LiteSpeed Cache "Drop Query String", or a CDN rule), so the server never sees `utm_source`. Referrer matching is not affected. For pages that use an AI referral rule in the default Server cache mode, a small script on your site (printed in the footer, including when a Geo Content block is hidden on the first view) reads `utm_source` in the browser and, only when the server did not see it, reloads the page once with an `rwgc_air_utm` value so the rule can match. Those pages are already marked not cacheable. In Fragment cache mode the page stays cached and the script marks the page for client-side changes instead. If a cache layer also strips `rwgc_air_utm`, the rule falls back to the referrer only. Many assistants and in-app browsers send neither signal, so counts are a lower bound.
+
 = Does Geo Core send visitor analytics? =
 
 Not unless an administrator opts in on the ReactWoo Cloud screen. That choice is off by default. See External services.

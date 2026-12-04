@@ -42,6 +42,7 @@ class RWGC_Rule_Evaluator {
 		return array(
 			'country'       => array( __CLASS__, 'eval_country' ),
 			'country_group' => array( __CLASS__, 'eval_country_group' ),
+			'ai_referral'   => array( __CLASS__, 'eval_ai_referral' ),
 		);
 	}
 
@@ -240,6 +241,28 @@ class RWGC_Rule_Evaluator {
 		}
 
 		return RWGC_Target_Operators::evaluate( $cc, $op, $list );
+	}
+
+	/**
+	 * Match a visit that arrived from an AI assistant.
+	 *
+	 * Value: assistant keys (chatgpt, claude, perplexity, …). Empty or `any` matches any AI assistant.
+	 * The snapshot value describes this request only; see {@see RWGC_Target_Provider_AI_Referral}.
+	 * Evaluating the rule tells page caches how to treat the response; see {@see RWGC_AI_Referral_Cache}.
+	 *
+	 * @param string                $op       Operator.
+	 * @param mixed                 $val      Assistant keys.
+	 * @param RWGC_Context_Snapshot $snapshot Snapshot.
+	 * @return bool
+	 */
+	public static function eval_ai_referral( $op, $val, RWGC_Context_Snapshot $snapshot ) {
+		if ( class_exists( 'RWGC_AI_Referral_Cache', false ) ) {
+			RWGC_AI_Referral_Cache::note_dependency();
+		}
+		if ( ! class_exists( 'RWGC_AI_Referral', false ) ) {
+			return false;
+		}
+		return RWGC_AI_Referral::matches( (string) $snapshot->get( 'ai_referral', '' ), (string) $op, $val );
 	}
 
 	/**

@@ -121,6 +121,33 @@ def main() -> None:
             message = str(exc)
     check("packager refuses a zip that still contains release.sh", raised and "release.sh" in message)
 
+    for rel, expect in (
+        ("vendor/phpunit/phpunit/src/Framework/TestCase.php", True),
+        ("vendor/sebastian/diff/src/Differ.php", True),
+        ("vendor/nikic/php-parser/lib/PhpParser/Parser.php", True),
+        ("vendor/phar-io/manifest/src/Manifest.php", True),
+        ("vendor/doctrine/instantiator/src/Instantiator.php", True),
+        ("vendor/myclabs/deep-copy/src/DeepCopy/DeepCopy.php", True),
+        ("vendor/theseer/tokenizer/src/Tokenizer.php", True),
+        ("vendor/bin/phpunit", True),
+        ("vendor/geoip2/geoip2/src/Database/Reader.php", False),
+        ("vendor/composer/autoload_static.php", False),
+    ):
+        check("dev-vendor path %s" % rel, PACKAGE.is_dev_vendor_rel(rel) is expect)
+
+    dev_buf = io.BytesIO()
+    with zipfile.ZipFile(dev_buf, "w") as archive:
+        archive.writestr("reactwoo-geocore/reactwoo-geocore.php", "<?php\n")
+        archive.writestr("reactwoo-geocore/vendor/phpunit/phpunit/src/Runner.php", "<?php\n")
+    dev_buf.seek(0)
+    raised = False
+    with zipfile.ZipFile(dev_buf) as archive:
+        try:
+            PACKAGE._assert_zip_excludes_dev_vendor(archive, "reactwoo-geocore")
+        except RuntimeError as exc:
+            raised = "phpunit" in str(exc)
+    check("packager refuses a zip that still contains vendor/phpunit", raised)
+
     if FAILED:
         print(f"\n{FAILED} assertion(s) failed")
         sys.exit(1)

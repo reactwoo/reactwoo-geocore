@@ -81,6 +81,20 @@ SKIP_DIR_PREFIXES = (
     ".wordpress-org/",
 )
 
+# PHPUnit and its Composer tree. Present after `composer install` (CI and local
+# dev), never shipped. .distignore already drops these for the WordPress.org
+# target; the ReactWoo target used to copy whatever was on disk.
+DEV_VENDOR_PREFIXES = (
+    "vendor/bin/",
+    "vendor/phpunit/",
+    "vendor/sebastian/",
+    "vendor/nikic/",
+    "vendor/phar-io/",
+    "vendor/doctrine/",
+    "vendor/myclabs/",
+    "vendor/theseer/",
+)
+
 
 INCLUDE_DIRS = [
     "admin",
@@ -121,6 +135,33 @@ def _assert_shippable_vendor(base: Path) -> None:
                 f"vendor/composer/autoload_static.php still references {n!r} (dev dependency). "
                 "Run `composer install --no-dev --optimize-autoloader` before packaging (maintainers only)."
             )
+
+
+def is_dev_vendor_rel(rel: str) -> bool:
+    """True for Composer dev-package paths that must never enter a shipped zip."""
+    path = rel.replace("\\", "/")
+    if path == "vendor/bin" or path.startswith("vendor/bin/"):
+        return True
+    for prefix in DEV_VENDOR_PREFIXES:
+        name = prefix.rstrip("/")
+        if path == name or path.startswith(prefix):
+            return True
+    return False
+
+
+def _assert_zip_excludes_dev_vendor(zf: zipfile.ZipFile, root_folder: str) -> None:
+    prefix = root_folder.rstrip("/") + "/"
+    bad: list[str] = []
+    for name in zf.namelist():
+        rel = name[len(prefix):] if name.startswith(prefix) else name
+        if is_dev_vendor_rel(rel):
+            bad.append(name)
+    if bad:
+        raise RuntimeError(
+            "Zip contains Composer dev packages (PHPUnit and related vendor trees). "
+            "Build from `composer install --no-dev --optimize-autoloader`, or rely on "
+            "package_zip.py skipping those paths. First hits:\n" + "\n".join(bad[:30])
+        )
 
 
 def _compile_distignore(base: Path) -> list[tuple[re.Pattern[str], bool]]:
@@ -384,6 +425,8 @@ def collect_ordered_members(base: Path, target: str) -> tuple[str, list[tuple[st
                 rel = filepath.relative_to(base).as_posix()
                 if rel.startswith(SKIP_DIR_PREFIXES):
                     continue
+                if is_dev_vendor_rel(rel):
+                    continue
                 if target == "wporg" and _is_distignored(rel, ignore_rules):
                     continue
                 found[rel] = filepath
@@ -545,6 +588,7 @@ def main() -> None:
     write_ordered_zip(out, root_folder, members)
 
     with zipfile.ZipFile(out, "r") as zf:
+        _assert_zip_excludes_dev_vendor(zf, root_folder)
         if target == "wporg":
             _assert_wporg_zip(zf, root_folder)
         assert_zip_avoids_foxhole_js(zf)

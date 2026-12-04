@@ -48,6 +48,7 @@ if ( preg_match( '/const FREE_CONDITION_TYPES = array\((.*?)\);/s', $schema, $fr
 	$free = $free_match[1];
 	rwgc_wporg_assert( 'country is a free condition', false !== strpos( $free, "'country'" ) );
 	rwgc_wporg_assert( 'country group is a free condition', false !== strpos( $free, "'country_group'" ) );
+	rwgc_wporg_assert( 'ai referral is a free condition', false !== strpos( $free, "'ai_referral'" ) );
 	foreach ( array( 'utm_source', 'device', 'language', 'time_of_day', 'logged_in', 'audience', 'weather_facet', 'page_type' ) as $type ) {
 		rwgc_wporg_assert( $type . ' is not evaluated by Core', false === strpos( $free, "'" . $type . "'" ) );
 	}
@@ -57,6 +58,9 @@ if ( preg_match( '/const FREE_CONDITION_TYPES = array\((.*?)\);/s', $schema, $fr
 $evaluator = (string) file_get_contents( $root . '/includes/targeting/class-rwgc-rule-evaluator.php' );
 rwgc_wporg_assert( 'core evaluator does not define device matching', false === strpos( $evaluator, 'function eval_device_type' ) );
 rwgc_wporg_assert( 'core evaluator does not define utm matching', false === strpos( $evaluator, 'function eval_utm_source' ) );
+rwgc_wporg_assert( 'core evaluator defines ai referral matching', false !== strpos( $evaluator, 'function eval_ai_referral' ) );
+$ai_detect_meta = (string) file_get_contents( $root . '/includes/vendor/ai-detect/VENDORED.json' );
+rwgc_wporg_assert( 'vendored AI detection library uses a private namespace', false !== strpos( $ai_detect_meta, 'ReactWoo\\\\GeoCore\\\\Vendor\\\\AiDetect' ) );
 
 rwgc_wporg_assert( 'readme external services', false !== strpos( $readme, '== External services ==' ) );
 rwgc_wporg_assert( 'readme tested up to 7.2', false !== strpos( $readme, 'Tested up to: 7.2' ) );

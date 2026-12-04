@@ -84,6 +84,7 @@ class RWGC_Target_Registry {
 	private static function default_providers() {
 		return array(
 			'RWGC_Target_Provider_Geo',
+			'RWGC_Target_Provider_AI_Referral',
 		);
 	}
 

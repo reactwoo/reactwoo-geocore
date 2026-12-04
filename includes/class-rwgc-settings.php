@@ -209,6 +209,12 @@ class RWGC_Settings {
 		} else {
 			unset( $out['ab_cache_mode'] );
 		}
+		// Opt-in. The General form posts a hidden 0 with the checkbox. Other screens that omit the key keep the stored choice.
+		if ( array_key_exists( 'ai_referral_persist', $settings ) ) {
+			$out['ai_referral_persist'] = ! empty( $settings['ai_referral_persist'] ) ? 1 : 0;
+		} elseif ( is_array( $stored ) && array_key_exists( 'ai_referral_persist', $stored ) ) {
+			$out['ai_referral_persist'] = ! empty( $stored['ai_referral_persist'] ) ? 1 : 0;
+		}
 		$out['debug_mode']          = ! empty( $settings['debug_mode'] ) ? 1 : 0;
 		$out['db_last_updated']     = isset( $settings['db_last_updated'] ) ? sanitize_text_field( $settings['db_last_updated'] ) : '';
 		$out['db_last_success_at']  = isset( $settings['db_last_success_at'] ) ? sanitize_text_field( $settings['db_last_success_at'] ) : '';
@@ -396,6 +402,7 @@ class RWGC_Settings {
 			'fallback_currency'   => 'USD',
 			'rest_enabled'        => 1,
 			'ab_cache_mode'       => 'server',
+			'ai_referral_persist' => 0,
 			'debug_mode'          => 0,
 			'db_last_updated'     => '',
 			'db_last_success_at'  => '',
