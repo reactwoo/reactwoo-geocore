@@ -15,6 +15,11 @@
  *
  * Nothing here varies a full-page cache by referrer.
  *
+ * Cache layers that drop `utm_*` from the query string (LiteSpeed "Drop Query String", some CDNs) hide `utm_source`
+ * from PHP, so a server-mode page cannot see it. On those pages (already private, no-store) a small same-site script
+ * reads `utm_source` in the browser and, only when the server did not see the same signal, reloads the page once with
+ * `rwgc_air_utm=<same value>` so the server renders for this request's own signal. See assets/js/rwgc-ai-referral.js.
+ *
  * @package ReactWoo_Geo_Core
  */
 
@@ -94,7 +99,7 @@ class RWGC_AI_Referral_Cache {
 	 *
 	 * @param string $mode     server|fragment.
 	 * @param bool   $frontend True for a visitor-facing page request.
-	 * @return array{cache_control:string,donotcachepage:bool,litespeed_nocache:bool,script:bool}
+	 * @return array{cache_control:string,donotcachepage:bool,litespeed_nocache:bool,script:bool,reclassify:bool}
 	 */
 	public static function directives( $mode, $frontend ) {
 		if ( ! $frontend ) {
@@ -103,6 +108,7 @@ class RWGC_AI_Referral_Cache {
 				'donotcachepage'    => false,
 				'litespeed_nocache' => false,
 				'script'            => false,
+				'reclassify'        => false,
 			);
 		}
 		if ( self::MODE_FRAGMENT === $mode ) {
@@ -111,6 +117,7 @@ class RWGC_AI_Referral_Cache {
 				'donotcachepage'    => false,
 				'litespeed_nocache' => false,
 				'script'            => true,
+				'reclassify'        => false,
 			);
 		}
 		return array(
@@ -118,6 +125,7 @@ class RWGC_AI_Referral_Cache {
 			'donotcachepage'    => true,
 			'litespeed_nocache' => true,
 			'script'            => false,
+			'reclassify'        => true,
 		);
 	}
 
@@ -151,6 +159,8 @@ class RWGC_AI_Referral_Cache {
 		$d = self::directives( self::mode(), self::is_frontend_request() );
 		if ( $d['script'] ) {
 			self::enqueue_script();
+		} elseif ( $d['reclassify'] ) {
+			self::enqueue_script( self::MODE_SERVER );
 		}
 		if ( self::$marked || ( '' === $d['cache_control'] && ! $d['donotcachepage'] ) ) {
 			return;
@@ -173,18 +183,49 @@ class RWGC_AI_Referral_Cache {
 	 * @return void
 	 */
 	public static function register_script() {
-		if ( ! function_exists( 'wp_register_script' ) || wp_script_is( self::SCRIPT_HANDLE, 'registered' ) ) {
+		if ( ! function_exists( 'wp_register_script' ) || ! defined( 'RWGC_URL' ) || ! defined( 'RWGC_VERSION' ) || wp_script_is( self::SCRIPT_HANDLE, 'registered' ) ) {
 			return;
 		}
 		wp_register_script( self::SCRIPT_HANDLE, RWGC_URL . 'assets/js/rwgc-ai-referral.js', array(), RWGC_VERSION, true );
 	}
 
 	/**
-	 * Queue the browser classifier (fragment mode).
+	 * Script configuration. Pure apart from reading the request's own classification.
 	 *
+	 * Fragment mode: the script classifies and marks the document (and keeps the opt-in cookie).
+	 * Server mode: the script only compares what it sees with what the server saw. It never writes the cookie; the
+	 * server does, on the request that carries the mirror parameter, so Global Privacy Control and consent filters
+	 * apply in one place.
+	 *
+	 * @param string $mode server|fragment.
+	 * @return array<string, mixed>
+	 */
+	public static function script_config( $mode ) {
+		$config = array(
+			'mode'      => self::MODE_FRAGMENT === $mode ? self::MODE_FRAGMENT : self::MODE_SERVER,
+			'catalogue' => RWGC_AI_Referral::client_catalogue(),
+			'persist'   => self::MODE_FRAGMENT === $mode ? RWGC_AI_Referral::persistence_enabled() : false,
+			'cookie'    => RWGC_AI_Referral::COOKIE,
+			'secure'    => function_exists( 'is_ssl' ) ? (bool) is_ssl() : false,
+			'param'     => RWGC_AI_Referral::UTM_MIRROR_PARAM,
+		);
+		if ( self::MODE_SERVER === $config['mode'] ) {
+			$seen             = RWGC_AI_Referral::from_request();
+			$config['server'] = array(
+				'assistant' => is_array( $seen ) ? (string) $seen['assistant'] : '',
+				'via'       => is_array( $seen ) ? (string) $seen['via'] : '',
+			);
+		}
+		return $config;
+	}
+
+	/**
+	 * Queue the browser script.
+	 *
+	 * @param string $mode fragment (default) or server (utm reclassification).
 	 * @return void
 	 */
-	public static function enqueue_script() {
+	public static function enqueue_script( $mode = self::MODE_FRAGMENT ) {
 		if ( self::$script_queued || ! function_exists( 'wp_enqueue_script' ) ) {
 			return;
 		}
@@ -193,16 +234,7 @@ class RWGC_AI_Referral_Cache {
 			return;
 		}
 		self::$script_queued = true;
-		wp_localize_script(
-			self::SCRIPT_HANDLE,
-			'rwgcAiReferral',
-			array(
-				'catalogue' => RWGC_AI_Referral::client_catalogue(),
-				'persist'   => RWGC_AI_Referral::persistence_enabled(),
-				'cookie'    => RWGC_AI_Referral::COOKIE,
-				'secure'    => function_exists( 'is_ssl' ) ? (bool) is_ssl() : false,
-			)
-		);
+		wp_localize_script( self::SCRIPT_HANDLE, 'rwgcAiReferral', self::script_config( $mode ) );
 		wp_enqueue_script( self::SCRIPT_HANDLE );
 	}
 }

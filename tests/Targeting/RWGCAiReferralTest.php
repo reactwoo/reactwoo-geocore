@@ -223,6 +223,90 @@ final class RWGCAiReferralTest extends TestCase {
 		$this->assertSame( array(), $this->cookie_writes );
 	}
 
+	/* ---- utm_source mirror: cache layers that drop utm_* before PHP runs ---- */
+
+	public function test_mirror_parameter_is_read_like_utm_source_when_the_server_saw_none(): void {
+		$_GET['rwgc_air_utm'] = 'chatgpt.com';
+		$this->assertSame( 'chatgpt', RWGC_AI_Referral::assistant() );
+		$this->assertSame( 'utm_source', RWGC_AI_Referral::via() );
+	}
+
+	public function test_mirror_parameter_name_does_not_start_with_utm(): void {
+		$this->assertSame( 'rwgc_air_utm', RWGC_AI_Referral::UTM_MIRROR_PARAM );
+		$this->assertStringStartsNotWith( 'utm', RWGC_AI_Referral::UTM_MIRROR_PARAM, 'a "drop utm*" cache setting must not strip it' );
+	}
+
+	public function test_a_real_utm_source_wins_over_the_mirror(): void {
+		$_GET['utm_source']   = 'perplexity.ai';
+		$_GET['rwgc_air_utm'] = 'chatgpt.com';
+		$this->assertSame( 'perplexity', RWGC_AI_Referral::assistant() );
+	}
+
+	public function test_mirror_does_not_override_a_real_but_unknown_utm_source(): void {
+		$_GET['utm_source']      = 'newsletter';
+		$_GET['rwgc_air_utm']    = 'chatgpt.com';
+		$_SERVER['HTTP_REFERER'] = 'https://claude.ai/';
+		$this->assertSame( 'claude', RWGC_AI_Referral::assistant(), 'the referrer decides, as for any unknown utm_source' );
+	}
+
+	public function test_mirror_beats_a_referrer_like_utm_source_does(): void {
+		$_GET['rwgc_air_utm']    = 'chatgpt.com';
+		$_SERVER['HTTP_REFERER'] = 'https://claude.ai/';
+		$this->assertSame( 'chatgpt', RWGC_AI_Referral::assistant() );
+	}
+
+	public function test_mirror_values_that_are_not_known_assistants_are_not_ai(): void {
+		foreach ( array( 'newsletter', 'google', 'constructor', '<script>', str_repeat( 'a', 300 ), 'chatgpt.com.evil.example' ) as $bad ) {
+			RWGC_AI_Referral::reset();
+			$_GET['rwgc_air_utm'] = $bad;
+			$this->assertSame( '', RWGC_AI_Referral::assistant(), 'value: ' . $bad );
+		}
+		RWGC_AI_Referral::reset();
+		$_GET['rwgc_air_utm'] = array( 'chatgpt.com' );
+		$this->assertSame( '', RWGC_AI_Referral::assistant(), 'an array is ignored' );
+	}
+
+	public function test_mirror_describes_this_request_only(): void {
+		$_GET['rwgc_air_utm'] = 'chatgpt.com';
+		$this->assertSame( 'chatgpt', RWGC_AI_Referral::assistant() );
+		RWGC_AI_Referral::reset();
+		$_GET = array();
+		$this->assertSame( '', RWGC_AI_Referral::assistant(), 'the next page view, without the parameter, is not an AI visit' );
+		$this->assertSame( array(), $this->cookie_writes );
+	}
+
+	public function test_mirror_writes_no_cookie_unless_opted_in(): void {
+		$_GET['rwgc_air_utm'] = 'chatgpt.com';
+		RWGC_AI_Referral::assistant();
+		$this->assertSame( array(), $this->cookie_writes );
+	}
+
+	public function test_mirror_with_opt_in_writes_only_the_assistant_key(): void {
+		$this->opt_in();
+		$_GET['rwgc_air_utm'] = 'chatgpt.com';
+		RWGC_AI_Referral::assistant();
+		$this->assertCount( 1, $this->cookie_writes );
+		$this->assertSame( 'rwgc_air', $this->cookie_writes[0]['name'] );
+		$this->assertSame( 'chatgpt', $this->cookie_writes[0]['value'] );
+		$this->assertSame( 0, $this->cookie_writes[0]['expires'] );
+	}
+
+	public function test_mirror_respects_global_privacy_control_and_the_consent_filter(): void {
+		$this->opt_in();
+		$_SERVER['HTTP_SEC_GPC'] = '1';
+		$_GET['rwgc_air_utm']    = 'chatgpt.com';
+		$this->assertSame( 'chatgpt', RWGC_AI_Referral::assistant(), 'the request itself still classifies' );
+		$this->assertSame( array(), $this->cookie_writes, 'GPC: never persisted' );
+
+		unset( $_SERVER['HTTP_SEC_GPC'] );
+		RWGC_AI_Referral::reset();
+		$GLOBALS['rwgc_test_filters']['rwgc_context_attribution_should_persist'] = static function () {
+			return false;
+		};
+		RWGC_AI_Referral::assistant();
+		$this->assertSame( array(), $this->cookie_writes, 'consent filter: never persisted' );
+	}
+
 	public function test_matches_semantics(): void {
 		$this->assertTrue( RWGC_AI_Referral::matches( 'chatgpt', 'in', array( 'chatgpt', 'claude' ) ) );
 		$this->assertFalse( RWGC_AI_Referral::matches( 'gemini', 'in', array( 'chatgpt', 'claude' ) ) );

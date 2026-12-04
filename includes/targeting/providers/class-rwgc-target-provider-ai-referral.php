@@ -88,7 +88,7 @@ class RWGC_Target_Provider_AI_Referral implements RWGC_Target_Provider_Interface
 	public function get_admin_status() {
 		$detail = RWGC_AI_Referral_Cache::is_fragment()
 			? __( 'Fragment cache mode: pages stay cacheable and a script on this site classifies the landing in the browser.', 'reactwoo-geocore' )
-			: __( 'Server cache mode: a page that uses an AI referral rule is marked not cacheable so one visitor\'s version is never shared.', 'reactwoo-geocore' );
+			: __( 'Server cache mode: a page that uses an AI referral rule is marked not cacheable so one visitor\'s version is never shared. If a cache layer strips utm_* from the URL, a script on this site reads utm_source in the browser and reloads the page once so the rule can match.', 'reactwoo-geocore' );
 		return array(
 			'label'  => __( 'AI assistant referral', 'reactwoo-geocore' ),
 			'state'  => $this->is_available() ? 'ok' : 'unavailable',

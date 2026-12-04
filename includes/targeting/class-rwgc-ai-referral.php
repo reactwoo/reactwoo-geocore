@@ -26,6 +26,13 @@ class RWGC_AI_Referral {
 
 	const COOKIE = 'rwgc_air';
 
+	/**
+	 * Query parameter the browser script adds when a cache layer strips `utm_*` before PHP runs (for example LiteSpeed
+	 * "Drop Query String"). It carries the same `utm_source` value the browser saw, for this request only, and is read
+	 * exactly like `utm_source`. It does not start with `utm`, so those cache settings leave it alone.
+	 */
+	const UTM_MIRROR_PARAM = 'rwgc_air_utm';
+
 	const SETTING_PERSIST = 'ai_referral_persist';
 
 	/**
@@ -137,7 +144,12 @@ class RWGC_AI_Referral {
 		}
 		$referrer = isset( $_SERVER['HTTP_REFERER'] ) ? sanitize_text_field( wp_unslash( (string) $_SERVER['HTTP_REFERER'] ) ) : '';
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only classification of a public landing URL.
-		$utm = isset( $_GET['utm_source'] ) ? sanitize_text_field( wp_unslash( (string) $_GET['utm_source'] ) ) : '';
+		$utm = isset( $_GET['utm_source'] ) && is_string( $_GET['utm_source'] ) ? sanitize_text_field( wp_unslash( $_GET['utm_source'] ) ) : '';
+		if ( '' === $utm ) {
+			// The browser mirror of utm_source (see UTM_MIRROR_PARAM). Only used when the server saw no utm_source itself.
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only classification of a public landing URL.
+			$utm = isset( $_GET[ self::UTM_MIRROR_PARAM ] ) && is_string( $_GET[ self::UTM_MIRROR_PARAM ] ) ? sanitize_text_field( wp_unslash( $_GET[ self::UTM_MIRROR_PARAM ] ) ) : '';
+		}
 		self::$request_match = self::classify( '' !== $referrer ? $referrer : null, '' !== $utm ? $utm : null );
 		return self::$request_match;
 	}

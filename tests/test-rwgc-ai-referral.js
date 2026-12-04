@@ -114,6 +114,80 @@ f = fakeWindow({ referrer: '', cookie: 'rwgc_st=%7B%22source%22%3A%22chatgpt.com
 st = api.run(f.win, { catalogue, persist: true, cookie: 'rwgc_air' });
 assert(st.assistant === '', 'attribution cookies are never read');
 
+// server cache mode: utm_source hidden from PHP by a cache layer
+function fakeServerWindow(opts) {
+	const f = fakeWindow(opts);
+	f.replaced = [];
+	f.states = [];
+	f.win.location = {
+		pathname: opts.pathname || '/page/',
+		search: opts.search || '',
+		hash: opts.hash || '',
+		replace: (u) => { f.replaced.push(u); },
+	};
+	f.win.history = { replaceState: (a, b, u) => { f.states.push(u); } };
+	return f;
+}
+const srv = (seen) => ({ mode: 'server', catalogue, persist: false, cookie: 'rwgc_air', param: 'rwgc_air_utm', server: seen });
+
+// server saw nothing, browser sees a known utm_source: reload once with the mirror parameter
+f = fakeServerWindow({ search: '?utm_source=chatgpt.com', hash: '#top' });
+st = api.run(f.win, srv({ assistant: '', via: '' }));
+assert(st.reload === true && f.replaced.length === 1, 'reloads when the server could not see utm_source');
+assert(f.replaced[0] === '/page/?utm_source=chatgpt.com&rwgc_air_utm=chatgpt.com#top', 'mirror url: ' + f.replaced[0]);
+assert(f.written.length === 0, 'server mode never writes the cookie');
+
+f = fakeServerWindow({ search: '?foo=1&utm_source=WWW.ChatGPT.com' });
+api.run(f.win, srv({ assistant: '', via: '' }));
+assert(f.replaced[0] === '/page/?foo=1&utm_source=WWW.ChatGPT.com&rwgc_air_utm=chatgpt.com', 'normalised mirror value: ' + f.replaced[0]);
+
+f = fakeServerWindow({ search: '?utm_source=chatgpt.com&x=%3Cscript%3E' });
+api.run(f.win, srv({ assistant: '', via: '' }));
+assert(f.replaced.length === 1 && /rwgc_air_utm=chatgpt\.com$/.test(f.replaced[0]), 'only the normalised assistant value is mirrored');
+
+// loop guard: the mirror parameter is already present, even though the server still saw nothing
+f = fakeServerWindow({ search: '?utm_source=chatgpt.com&rwgc_air_utm=chatgpt.com' });
+st = api.run(f.win, srv({ assistant: '', via: '' }));
+assert(st.reload === false && f.replaced.length === 0, 'never reloads twice');
+
+// the server did see the same utm_source (no cache layer in the way): nothing to do
+f = fakeServerWindow({ search: '?utm_source=chatgpt.com' });
+st = api.run(f.win, srv({ assistant: 'chatgpt', via: 'utm_source' }));
+assert(st.reload === false && f.replaced.length === 0 && st.assistant === 'chatgpt', 'no reload when the server saw it');
+assert(f.attrs['data-rwgc-ai-referral'] === 'chatgpt', 'document marked from the server state');
+
+// the server matched through the mirror parameter: mark the document and tidy the address bar
+f = fakeServerWindow({ search: '?utm_source=chatgpt.com&rwgc_air_utm=chatgpt.com&keep=1' });
+st = api.run(f.win, srv({ assistant: 'chatgpt', via: 'utm_source' }));
+assert(st.reload === false && f.replaced.length === 0, 'second load does not reload');
+assert(f.states.length === 1 && f.states[0] === '/page/?utm_source=chatgpt.com&keep=1', 'mirror removed from address bar: ' + f.states[0]);
+
+// the real utm_source differs from what the server saw (it saw a referrer): reload to let utm win, like PHP does
+f = fakeServerWindow({ search: '?utm_source=perplexity' });
+st = api.run(f.win, srv({ assistant: 'claude', via: 'referrer' }));
+assert(st.reload === true, 'utm_source beats a referrer match');
+
+// not AI: unknown utm_source, no utm_source, referrer only. No reload.
+f = fakeServerWindow({ search: '?utm_source=newsletter' });
+st = api.run(f.win, srv({ assistant: '', via: '' }));
+assert(st.reload === false && f.replaced.length === 0, 'unknown utm_source never reloads');
+f = fakeServerWindow({ search: '', referrer: 'https://chatgpt.com/' });
+st = api.run(f.win, srv({ assistant: 'chatgpt', via: 'referrer' }));
+assert(st.reload === false && f.replaced.length === 0 && st.assistant === 'chatgpt', 'referrer matches are the server\'s business');
+f = fakeServerWindow({ search: '?rwgc_air_utm=newsletter' });
+st = api.run(f.win, srv({ assistant: '', via: '' }));
+assert(st.reload === false && st.assistant === '', 'junk mirror value does nothing');
+
+// GPC changes nothing about reclassification and nothing is persisted
+f = fakeServerWindow({ search: '?utm_source=chatgpt.com', gpc: true });
+st = api.run(f.win, Object.assign(srv({ assistant: '', via: '' }), { persist: true }));
+assert(f.written.length === 0, 'GPC / persist flag: the script never writes the cookie in server mode');
+
+// fragment mode still behaves as before when mode is absent or "fragment"
+f = fakeWindow({ referrer: '', search: '?utm_source=chatgpt.com' });
+st = api.run(f.win, { mode: 'fragment', catalogue, persist: false });
+assert(st.assistant === 'chatgpt' && !('reload' in st), 'fragment mode unchanged');
+
 // parity with PHP
 const parity = process.argv[2];
 if (parity) {

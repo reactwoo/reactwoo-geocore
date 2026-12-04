@@ -46,6 +46,22 @@ The referral belongs to one landing request, so a full-page cache cannot be keye
 | **Server** (default) | Rendered for this visitor's own referral. The response is sent `Cache-Control: private, no-store`, `DONOTCACHEPAGE` is defined and LiteSpeed's `litespeed_control_set_nocache` runs, so no cache stores one visitor's version for another. Only pages that evaluate an AI referral rule are affected; every other page stays cacheable. |
 | **Fragment** | The page stays cacheable and is rendered once for everyone as "no AI referral" (the server-side snapshot value is empty by design, so a cached copy can never carry a per-visitor result). `assets/js/rwgc-ai-referral.js` (same-site, no network request) classifies the landing in the browser from `document.referrer` and `utm_source` using the same catalogue, then sets `<html data-rwgc-ai-referral="chatgpt" class="rwgc-ai-referral rwgc-ai-referral--chatgpt">`, fires a `rwgc:ai-referral` event (`detail: { assistant, via }`) and sets `window.rwgcAiReferralState`. |
 
+### Caches that strip `utm_*` (known limitation)
+
+Some cache layers remove `utm_*` from the query string **before PHP runs**: LiteSpeed Cache "Drop Query String" (`CacheKeyModify -qs:utm*` in `.htaccess`), some CDN and security rules. WordPress then never sees `utm_source`, so a server-side rule cannot match on it. The `Referer` header is not affected. This was found on staging: `/page/?utm_source=chatgpt.com` stayed hidden while a `chatgpt.com` Referer matched.
+
+What Geo Core does about it:
+
+- **Server mode.** A page that evaluates an AI referral rule is already `private, no-store`, so it can carry per-request content. On such a page `assets/js/rwgc-ai-referral.js` (`mode: "server"`) compares `utm_source` in the browser with what the server saw. If the browser sees a known AI `utm_source` and the server did not see the same one, the script reloads the page **once** with `rwgc_air_utm=<normalised value>`. The server reads that parameter exactly like `utm_source`, **only when it saw no `utm_source` itself**, and only for that request. The name does not start with `utm`, so those cache settings leave it alone.
+  - It never reloads twice (no reload when the parameter is already present) and uses no network request.
+  - It never writes a cookie. The server writes the opt-in `rwgc_air` cookie, so Global Privacy Control and the consent filters apply in one place.
+  - It removes the parameter from the address bar afterwards (`history.replaceState`).
+  - The visitor may see the default content for a moment before the reload. A page that is not cacheable pays one extra request for these visits only.
+  - The value is a claim by the link, exactly like `utm_source`. A visitor who types `?rwgc_air_utm=chatgpt.com` gets the same content `?utm_source=chatgpt.com` would give them.
+- **Fragment mode.** The browser already reads `utm_source` from the address bar, so nothing changes: the page stays cached and the script marks the document.
+- **If a layer strips `rwgc_air_utm` too**, the rule falls back to the referrer. The script does not retry.
+- **Pages without an AI referral rule** are untouched: no script, no header, still cacheable.
+
 In Fragment mode the server never shows "AI-only" rule content (it renders the default experience for everybody); use the attribute, class or event for client-side tweaks such as showing a banner. Do not put private content in cached HTML that CSS merely hides.
 
 Rule evaluation in admin, REST, AJAX and WP-CLI never marks a response.
@@ -70,6 +86,6 @@ php scripts/vendor-ai-detect.php --verify
 ## Tests
 
 - `tests/Targeting/RWGCAiReferralTest.php`: classification, false positives, no cookie unless opted in, persistence rules, provider, targeting rule.
-- `tests/Targeting/RWGCAiReferralCacheTest.php`: server vs fragment directives; nothing varies a cache by referrer.
+- `tests/Targeting/RWGCAiReferralCacheTest.php`: server vs fragment directives; script configuration; nothing varies a cache by referrer.
 - `tests/Targeting/RWGCAiReferralVendorTest.php`: drift guard.
-- `tests/Targeting/RWGCAiReferralJsParityTest.php` and `tests/test-rwgc-ai-referral.js`: the browser classifier agrees with PHP on every catalogue entry and common URL variants.
+- `tests/Targeting/RWGCAiReferralJsParityTest.php` and `tests/test-rwgc-ai-referral.js`: the browser classifier agrees with PHP on every catalogue entry and common URL variants; the server-mode reclassification (reload once, never twice, no cookie).

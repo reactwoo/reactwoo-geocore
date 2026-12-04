@@ -8,6 +8,14 @@
  *   window.rwgcAiReferralState = { assistant, via }
  * Persistence across page views is opt-in: when rwgcAiReferral.persist is true the assistant key (one word) is kept
  * in the session cookie rwgcAiReferral.cookie. Global Privacy Control turns persistence off.
+ *
+ * Server cache mode (rwgcAiReferral.mode === 'server'): the server rendered this page for the request it saw. Cache
+ * layers that drop utm_* from the query string (LiteSpeed "Drop Query String") hide utm_source from PHP, so the page
+ * may have been rendered as "no AI referral" for a visit that carries a known utm_source. This script then reloads the
+ * page once with rwgcAiReferral.param (default rwgc_air_utm) set to the same utm_source value, which the server reads
+ * exactly like utm_source. It reloads at most once (never when the parameter is already present), never writes a cookie
+ * (the server does, subject to Global Privacy Control and consent filters), and removes the parameter from the address
+ * bar afterwards. The page is already private, no-store in this mode.
  */
 (function (root) {
 	'use strict';
@@ -121,7 +129,68 @@
 		return false;
 	}
 
+	function removeParam(search, key) {
+		var kept = String(search || '').replace(/^\?/, '').split('&').filter(function (pair) {
+			return pair !== '' && pair.split('=')[0] !== key;
+		});
+		return kept.length ? '?' + kept.join('&') : '';
+	}
+
+	function markDocument(doc, assistant) {
+		if (assistant) {
+			var el = doc.documentElement;
+			el.setAttribute('data-rwgc-ai-referral', assistant);
+			el.className += ' rwgc-ai-referral rwgc-ai-referral--' + assistant;
+		}
+	}
+
+	/**
+	 * Server cache mode. Returns the state plus whether a reload was requested.
+	 */
+	function runServer(w, config) {
+		var doc = w.document;
+		var cat = config.catalogue || {};
+		var param = config.param || 'rwgc_air_utm';
+		var search = (w.location && w.location.search) || '';
+		var seen = config.server || {};
+		var state = { assistant: String(seen.assistant || ''), via: String(seen.via || '') };
+		var mirrored = queryParam(search, param) !== '';
+		// Only utm_source is reclassified here: the server receives the Referer header, it cannot lose that one.
+		var hit = classify(cat, '', queryParam(search, 'utm_source'));
+		var reload = false;
+
+		if (hit && !mirrored && !(state.via === 'utm_source' && state.assistant === hit.assistant)) {
+			var value = normaliseUtm(queryParam(search, 'utm_source'));
+			var loc = w.location;
+			var next = (loc.pathname || '/') + (search ? search + '&' : '?') + param + '=' + encodeURIComponent(value) + (loc.hash || '');
+			reload = true;
+			w.rwgcAiReferralState = state;
+			if (typeof loc.replace === 'function') {
+				loc.replace(next);
+			}
+			return { assistant: state.assistant, via: state.via, reload: true };
+		}
+
+		if (mirrored && w.history && typeof w.history.replaceState === 'function') {
+			var loc2 = w.location;
+			try {
+				w.history.replaceState(null, '', (loc2.pathname || '/') + removeParam(search, param) + (loc2.hash || ''));
+			} catch (e) {
+				// Leave the address bar as it is.
+			}
+		}
+		w.rwgcAiReferralState = state;
+		markDocument(doc, state.assistant);
+		if (typeof w.CustomEvent === 'function') {
+			doc.dispatchEvent(new w.CustomEvent('rwgc:ai-referral', { detail: state }));
+		}
+		return { assistant: state.assistant, via: state.via, reload: reload };
+	}
+
 	function run(w, config) {
+		if (config && config.mode === 'server') {
+			return runServer(w, config);
+		}
 		var doc = w.document;
 		var cat = config.catalogue || {};
 		var hit = classify(cat, doc.referrer, queryParam(w.location && w.location.search, 'utm_source'));
@@ -153,7 +222,7 @@
 		return state;
 	}
 
-	var api = { classify: classify, normaliseUtm: normaliseUtm, parseReferrer: parseReferrer, run: run };
+	var api = { classify: classify, normaliseUtm: normaliseUtm, parseReferrer: parseReferrer, run: run, runServer: runServer };
 	if (typeof module === 'object' && module.exports) {
 		module.exports = api;
 	}

@@ -100,6 +100,58 @@ final class RWGCAiReferralCacheTest extends TestCase {
 		$this->assertFalse( defined( 'DONOTCACHEPAGE' ) );
 	}
 
+	public function test_only_server_mode_asks_for_utm_reclassification(): void {
+		$this->assertTrue( RWGC_AI_Referral_Cache::directives( 'server', true )['reclassify'] );
+		$this->assertFalse( RWGC_AI_Referral_Cache::directives( 'fragment', true )['reclassify'] );
+		$this->assertFalse( RWGC_AI_Referral_Cache::directives( 'server', false )['reclassify'] );
+		$this->assertFalse( RWGC_AI_Referral_Cache::directives( 'fragment', false )['reclassify'] );
+	}
+
+	public function test_server_script_config_carries_what_the_server_saw_and_never_persists(): void {
+		$_GET = array();
+		unset( $_SERVER['HTTP_REFERER'], $_SERVER['HTTP_SEC_GPC'] );
+		RWGC_AI_Referral::reset();
+		$GLOBALS['rwgc_test_filters']['rwgc_ai_referral_persist'] = static function () {
+			return true;
+		};
+		$cfg = RWGC_AI_Referral_Cache::script_config( 'server' );
+		$this->assertSame( 'server', $cfg['mode'] );
+		$this->assertFalse( $cfg['persist'], 'in server mode the server writes the opt-in cookie, never the script' );
+		$this->assertSame( 'rwgc_air_utm', $cfg['param'] );
+		$this->assertSame( array( 'assistant' => '', 'via' => '' ), $cfg['server'] );
+
+		RWGC_AI_Referral::reset();
+		$_SERVER['HTTP_REFERER'] = 'https://claude.ai/';
+		$cfg = RWGC_AI_Referral_Cache::script_config( 'server' );
+		$this->assertSame( array( 'assistant' => 'claude', 'via' => 'referrer' ), $cfg['server'] );
+		unset( $_SERVER['HTTP_REFERER'] );
+		RWGC_AI_Referral::reset();
+	}
+
+	public function test_fragment_script_config_keeps_its_previous_shape(): void {
+		$cfg = RWGC_AI_Referral_Cache::script_config( 'fragment' );
+		$this->assertSame( 'fragment', $cfg['mode'] );
+		$this->assertArrayNotHasKey( 'server', $cfg );
+		$this->assertFalse( $cfg['persist'], 'persistence stays off unless the owner opted in' );
+	}
+
+	public function test_reclassification_never_varies_a_cache_and_uses_no_network(): void {
+		$js  = (string) file_get_contents( dirname( __DIR__, 2 ) . '/assets/js/rwgc-ai-referral.js' );
+		$this->assertStringNotContainsString( 'XMLHttpRequest', $js );
+		$this->assertStringNotContainsString( 'fetch(', $js );
+		$this->assertStringNotContainsString( 'sendBeacon', $js );
+	}
+
+	public function test_the_cache_stripping_limitation_is_documented_where_owners_read_it(): void {
+		$root = dirname( __DIR__, 2 );
+		foreach ( array( 'readme.txt', 'docs/AI-REFERRAL-TARGETING.md', 'admin/views/settings-page.php' ) as $file ) {
+			$text = (string) file_get_contents( $root . '/' . $file );
+			$this->assertStringContainsString( 'utm_', $text, $file );
+			$this->assertMatchesRegularExpression( '/Drop Query String/', $text, $file );
+			$this->assertStringContainsString( 'rwgc_air_utm', $text, $file );
+		}
+	}
+
 	public function test_client_catalogue_has_the_three_lookup_tables(): void {
 		$cat = RWGC_AI_Referral::client_catalogue();
 		foreach ( array( 'hosts', 'apps', 'utm_sources' ) as $k ) {
