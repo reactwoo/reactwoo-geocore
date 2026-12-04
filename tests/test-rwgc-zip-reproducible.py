@@ -62,7 +62,30 @@ def test_workflows_call_package_zip() -> None:
     check("WordPress.org deploy pins CPython 3.12", 'python-version: "3.12"' in deploy)
 
 
+
+DEV_VENDOR_FRAGMENTS = (
+    "/vendor/bin/",
+    "/vendor/phpunit/",
+    "/vendor/sebastian/",
+    "/vendor/nikic/",
+    "/vendor/phar-io/",
+    "/vendor/doctrine/",
+    "/vendor/myclabs/",
+    "/vendor/theseer/",
+)
+
+
+def assert_no_dev_vendor(zip_path: Path, label: str) -> None:
+    with zipfile.ZipFile(zip_path) as archive:
+        names = archive.namelist()
+    hits = [n for n in names if any(f in "/" + n.replace("\\", "/") for f in DEV_VENDOR_FRAGMENTS) or n.endswith("/vendor/bin") or "/vendor/bin/" in n]
+    check(label + " excludes Composer dev packages", not hits)
+    if hits:
+        print("  first hits: " + ", ".join(hits[:8]))
+
+
 def _package(dest: Path, target: str | None, ci: bool) -> None:
+
     env = os.environ.copy()
     env.pop("SOURCE_DATE_EPOCH", None)
     if ci:
@@ -96,6 +119,7 @@ def test_git_tree_zip_is_reproducible() -> None:
             info.date_time == (1980, 1, 1, 0, 0, 0),
         )
         check("publish zip permissions are 0644", (info.external_attr >> 16) & 0o777 == 0o644)
+        assert_no_dev_vendor(publish_zip, "ReactWoo zip")
 
         _package(dest, None, ci=True)
         second = sha256(publish_zip)
@@ -122,6 +146,7 @@ def test_git_tree_zip_is_reproducible() -> None:
         wporg_first = sha256(wporg_zip)
         _package(dest, "wporg", ci=True)
         check("two WordPress.org package_zip.py runs share a SHA-256", wporg_first == sha256(wporg_zip))
+        assert_no_dev_vendor(wporg_zip, "WordPress.org zip")
 
 
 def main() -> None:

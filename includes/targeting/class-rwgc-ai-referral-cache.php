@@ -20,6 +20,11 @@
  * reads `utm_source` in the browser and, only when the server did not see the same signal, reloads the page once with
  * `rwgc_air_utm=<same value>` so the server renders for this request's own signal. See assets/js/rwgc-ai-referral.js.
  *
+ * The script is never enqueued during render. `WP_Block::render()` snapshots the script queue and, when a dynamic
+ * block (including Geo Content) returns empty HTML, restores it, which would drop a mid-render enqueue. The same
+ * empty-render case is how an AI-only block looks when PHP has not yet seen `utm_source`. `note_dependency()` only
+ * sets a flag; `enqueue_pending_script()` on `wp_footer` (before priority 20) performs the enqueue.
+ *
  * @package ReactWoo_Geo_Core
  */
 
@@ -43,9 +48,33 @@ class RWGC_AI_Referral_Cache {
 	private static $marked = false;
 
 	/**
+	 * True after wp_enqueue_script has run for this request (may be undone by WP_Block::render).
+	 *
 	 * @var bool
 	 */
 	private static $script_queued = false;
+
+	/**
+	 * True after an AI-referral rule was evaluated and the page should print the script.
+	 * Survives WP_Block::render restoring the script queue when a dynamic block returns empty.
+	 *
+	 * @var bool
+	 */
+	private static $script_needed = false;
+
+	/**
+	 * Mode captured when the script was requested (server or fragment).
+	 *
+	 * @var string
+	 */
+	private static $script_mode = self::MODE_FRAGMENT;
+
+	/**
+	 * True after wp_register_script has run for this request.
+	 *
+	 * @var bool
+	 */
+	private static $script_registered = false;
 
 	/**
 	 * Reset per-request state (tests).
@@ -53,8 +82,11 @@ class RWGC_AI_Referral_Cache {
 	 * @return void
 	 */
 	public static function reset() {
-		self::$marked        = false;
-		self::$script_queued = false;
+		self::$marked            = false;
+		self::$script_queued     = false;
+		self::$script_needed     = false;
+		self::$script_mode       = self::MODE_FRAGMENT;
+		self::$script_registered = false;
 	}
 
 	/**
@@ -63,6 +95,8 @@ class RWGC_AI_Referral_Cache {
 	public static function init() {
 		if ( function_exists( 'add_action' ) ) {
 			add_action( 'wp_enqueue_scripts', array( __CLASS__, 'register_script' ) );
+			// Before wp_print_footer_scripts (20). Must be after the content has been rendered.
+			add_action( 'wp_footer', array( __CLASS__, 'enqueue_pending_script' ), 1 );
 		}
 	}
 
@@ -158,9 +192,9 @@ class RWGC_AI_Referral_Cache {
 	public static function note_dependency() {
 		$d = self::directives( self::mode(), self::is_frontend_request() );
 		if ( $d['script'] ) {
-			self::enqueue_script();
+			self::request_script( self::MODE_FRAGMENT );
 		} elseif ( $d['reclassify'] ) {
-			self::enqueue_script( self::MODE_SERVER );
+			self::request_script( self::MODE_SERVER );
 		}
 		if ( self::$marked || ( '' === $d['cache_control'] && ! $d['donotcachepage'] ) ) {
 			return;
@@ -180,13 +214,60 @@ class RWGC_AI_Referral_Cache {
 	}
 
 	/**
+	 * Whether an evaluated AI-referral rule has asked for the script on this request.
+	 *
+	 * @return bool
+	 */
+	public static function script_is_needed() {
+		return self::$script_needed;
+	}
+
+	/**
+	 * Mode the pending script should be localized with, or empty when none is pending.
+	 *
+	 * @return string
+	 */
+	public static function pending_script_mode() {
+		return self::$script_needed ? self::$script_mode : '';
+	}
+
+	/**
+	 * Remember that the page needs the script. Do not enqueue now: a Gutenberg dynamic block that
+	 * renders empty (the AI-only Geo Content case when the rule does not yet match) restores the
+	 * script queue and would drop a mid-render enqueue. The footer hook performs the enqueue.
+	 *
+	 * @param string $mode server|fragment.
 	 * @return void
 	 */
+	public static function request_script( $mode ) {
+		self::$script_needed = true;
+		self::$script_mode   = self::MODE_FRAGMENT === $mode ? self::MODE_FRAGMENT : self::MODE_SERVER;
+	}
+
+	/**
+	 * Enqueue the script if a rule asked for it earlier in the request. Hooked at wp_footer:1.
+	 *
+	 * @return void
+	 */
+	public static function enqueue_pending_script() {
+		if ( ! self::$script_needed ) {
+			return;
+		}
+		// A mid-render enqueue may have been dequeued by WP_Block::render; allow a fresh enqueue.
+		self::$script_queued = false;
+		self::enqueue_script( self::$script_mode );
+	}
+
 	public static function register_script() {
-		if ( ! function_exists( 'wp_register_script' ) || ! defined( 'RWGC_URL' ) || ! defined( 'RWGC_VERSION' ) || wp_script_is( self::SCRIPT_HANDLE, 'registered' ) ) {
+		if ( self::$script_registered || ! function_exists( 'wp_register_script' ) || ! defined( 'RWGC_URL' ) || ! defined( 'RWGC_VERSION' ) ) {
+			return;
+		}
+		if ( function_exists( 'wp_script_is' ) && wp_script_is( self::SCRIPT_HANDLE, 'registered' ) ) {
+			self::$script_registered = true;
 			return;
 		}
 		wp_register_script( self::SCRIPT_HANDLE, RWGC_URL . 'assets/js/rwgc-ai-referral.js', array(), RWGC_VERSION, true );
+		self::$script_registered = true;
 	}
 
 	/**
@@ -230,7 +311,7 @@ class RWGC_AI_Referral_Cache {
 			return;
 		}
 		self::register_script();
-		if ( ! wp_script_is( self::SCRIPT_HANDLE, 'registered' ) ) {
+		if ( ! self::$script_registered ) {
 			return;
 		}
 		self::$script_queued = true;

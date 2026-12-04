@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - AI referral rules now work when a cache layer strips `utm_*` before PHP runs (LiteSpeed "Drop Query String", some CDNs). In Server cache mode, on pages that already evaluate an AI referral rule, `assets/js/rwgc-ai-referral.js` reads `utm_source` in the browser and, only when the server did not see the same value, reloads the page once with `rwgc_air_utm=<value>`, which the server reads like `utm_source` for that request only. It never reloads twice, never writes a cookie (the server does, so Global Privacy Control and consent filters still apply), uses no network request and removes the parameter from the address bar afterwards. The limitation is documented in `readme.txt`, `docs/AI-REFERRAL-TARGETING.md` and the Settings help text.
 - The shared AI detection library is vendored under `ReactWoo\GeoCore\Vendor\AiDetect` (`includes/vendor/ai-detect/`) with `scripts/vendor-ai-detect.php --verify` as a drift guard, run by PHPUnit.
 
+### Fixed
+- When a Gutenberg Geo Content block evaluates an AI referral rule and renders empty (the usual first view after a cache layer has stripped `utm_source`), WordPress 6.9+ drops scripts enqueued during that render. `RWGC_AI_Referral_Cache` now sets a flag in `note_dependency()` and enqueues `rwgc-ai-referral.js` on `wp_footer` at priority 1, so the one-time `rwgc_air_utm` reload still runs. The same deferral covers the `[rwgc_if]` shortcode and Elementor visibility paths.
+
+### Changed
+- `scripts/package_zip.py` never includes Composer dev packages (PHPUnit and its vendor tree: sebastian, nikic, phar-io, doctrine, myclabs, theseer, and `vendor/bin`) in the ReactWoo or WordPress.org zips, even when a development checkout has them on disk. Build from `composer install --no-dev --optimize-autoloader`.
+
 ## [1.9.30] - 2026-12-03
 
 ### Changed

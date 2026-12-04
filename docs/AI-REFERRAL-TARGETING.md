@@ -62,6 +62,8 @@ What Geo Core does about it:
 - **If a layer strips `rwgc_air_utm` too**, the rule falls back to the referrer. The script does not retry.
 - **Pages without an AI referral rule** are untouched: no script, no header, still cacheable.
 
+The script is not enqueued while the block, shortcode or Elementor widget renders. From WordPress 6.9, `WP_Block::render` restores the script queue when a dynamic block (including Geo Content) returns empty HTML, which is exactly the first view of a Server-mode rule when `utm_source` never reached PHP. `note_dependency()` sets a flag instead, and `wp_footer` (priority 1, before the typical script print at 20) enqueues the file if a rule ran on the page.
+
 In Fragment mode the server never shows "AI-only" rule content (it renders the default experience for everybody); use the attribute, class or event for client-side tweaks such as showing a banner. Do not put private content in cached HTML that CSS merely hides.
 
 Rule evaluation in admin, REST, AJAX and WP-CLI never marks a response.

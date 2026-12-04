@@ -15,6 +15,7 @@ final class RWGCAiReferralCacheTest extends TestCase {
 	protected function setUp(): void {
 		parent::setUp();
 		$GLOBALS['rwgc_test_filters'] = array();
+		$GLOBALS['rwgc_test_is_admin'] = false;
 		RWGC_AI_Referral_Cache::reset();
 	}
 
@@ -140,6 +141,89 @@ final class RWGCAiReferralCacheTest extends TestCase {
 		$this->assertStringNotContainsString( 'XMLHttpRequest', $js );
 		$this->assertStringNotContainsString( 'fetch(', $js );
 		$this->assertStringNotContainsString( 'sendBeacon', $js );
+	}
+
+
+	public function test_init_hooks_the_script_on_wp_footer_before_priority_20(): void {
+		$src = (string) file_get_contents( dirname( __DIR__, 2 ) . '/includes/targeting/class-rwgc-ai-referral-cache.php' );
+		$this->assertMatchesRegularExpression(
+			"/add_action\\(\\s*'wp_footer'\\s*,\\s*array\\(\\s*__CLASS__\\s*,\\s*'enqueue_pending_script'\\s*\\)\\s*,\\s*1\\s*\\)/",
+			$src
+		);
+		$this->assertStringNotContainsString( "self::enqueue_script();", $src, 'note_dependency must not enqueue during render' );
+		$this->assertStringContainsString( 'self::request_script(', $src );
+		$this->assertStringContainsString( 'WP_Block::render', $src );
+	}
+
+	public function test_note_dependency_sets_a_flag_and_does_not_enqueue_during_render(): void {
+		$this->boot_script_stubs();
+		RWGC_AI_Referral_Cache::note_dependency();
+		$this->assertTrue( RWGC_AI_Referral_Cache::script_is_needed() );
+		$this->assertSame( 'server', RWGC_AI_Referral_Cache::pending_script_mode() );
+		$this->assertArrayNotHasKey( 'rwgc-ai-referral', $GLOBALS['rwgc_test_scripts'] ?? array(), 'enqueued during render, which WP_Block::render would drop' );
+	}
+
+	public function test_fragment_mode_also_defers_the_script_to_the_footer(): void {
+		$this->boot_script_stubs();
+		$GLOBALS['rwgc_test_filters']['rwgc_ai_referral_cache_mode'] = static function () {
+			return 'fragment';
+		};
+		RWGC_AI_Referral_Cache::note_dependency();
+		$this->assertTrue( RWGC_AI_Referral_Cache::script_is_needed() );
+		$this->assertSame( 'fragment', RWGC_AI_Referral_Cache::pending_script_mode() );
+		$this->assertArrayNotHasKey( 'rwgc-ai-referral', $GLOBALS['rwgc_test_scripts'] ?? array() );
+		RWGC_AI_Referral_Cache::enqueue_pending_script();
+		$this->assertArrayHasKey( 'rwgc-ai-referral', $GLOBALS['rwgc_test_scripts'] );
+		$this->assertSame( 'fragment', $GLOBALS['rwgc_test_localized']['rwgc-ai-referral']['data']['mode'] );
+	}
+
+	public function test_empty_dynamic_block_render_still_prints_the_script_in_the_footer(): void {
+		$this->boot_script_stubs();
+		// The Geo Content block evaluates the rule (sets the flag), then returns "" when it does not match.
+		RWGC_AI_Referral_Cache::note_dependency();
+		$this->assertTrue( RWGC_AI_Referral_Cache::script_is_needed() );
+
+		// Recreate what would happen if someone still enqueued during render, then WP_Block::render
+		// restored the queue because the block HTML was empty (WordPress 6.9+ / 7.1.5).
+		RWGC_AI_Referral_Cache::enqueue_script( RWGC_AI_Referral_Cache::MODE_SERVER );
+		$this->assertArrayHasKey( 'rwgc-ai-referral', $GLOBALS['rwgc_test_scripts'] );
+		unset( $GLOBALS['rwgc_test_scripts']['rwgc-ai-referral'], $GLOBALS['rwgc_test_localized']['rwgc-ai-referral'] );
+
+		RWGC_AI_Referral_Cache::enqueue_pending_script();
+		$this->assertArrayHasKey( 'rwgc-ai-referral', $GLOBALS['rwgc_test_scripts'], 'footer hook re-enqueues after the empty-block dequeue' );
+		$cfg = $GLOBALS['rwgc_test_localized']['rwgc-ai-referral']['data'];
+		$this->assertSame( 'server', $cfg['mode'] );
+		$this->assertSame( 'rwgc_air_utm', $cfg['param'] );
+	}
+
+	public function test_footer_hook_does_nothing_when_no_rule_ran(): void {
+		$this->boot_script_stubs();
+		RWGC_AI_Referral_Cache::enqueue_pending_script();
+		$this->assertFalse( RWGC_AI_Referral_Cache::script_is_needed() );
+		$this->assertArrayNotHasKey( 'rwgc-ai-referral', $GLOBALS['rwgc_test_scripts'] ?? array() );
+	}
+
+	public function test_non_frontend_requests_do_not_request_the_script(): void {
+		// directives() already cover this; also the flag must stay off.
+		$this->assertFalse( RWGC_AI_Referral_Cache::directives( 'server', false )['reclassify'] );
+		$this->assertFalse( RWGC_AI_Referral_Cache::directives( 'fragment', false )['script'] );
+	}
+
+	/**
+	 * Define the constants and globals the script helpers need (no full WordPress).
+	 *
+	 * @return void
+	 */
+	private function boot_script_stubs(): void {
+		if ( ! defined( 'RWGC_URL' ) ) {
+			define( 'RWGC_URL', 'https://example.test/wp-content/plugins/reactwoo-geocore/' );
+		}
+		if ( ! defined( 'RWGC_VERSION' ) ) {
+			define( 'RWGC_VERSION', '1.9.30' );
+		}
+		$GLOBALS['rwgc_test_scripts']            = array();
+		$GLOBALS['rwgc_test_registered_scripts'] = array();
+		$GLOBALS['rwgc_test_localized']          = array();
 	}
 
 	public function test_the_cache_stripping_limitation_is_documented_where_owners_read_it(): void {
