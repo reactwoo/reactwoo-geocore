@@ -18,7 +18,7 @@ namespace ReactWoo\GeoCore\Vendor\AiDetect;
 final class Catalogue {
 
 	/** Library (code) version. Bump on API changes. */
-	public const LIBRARY_VERSION = '0.1.0';
+	public const LIBRARY_VERSION = '0.1.1';
 
 	/** Catalogue (data) version, a date. Bump whenever a data file changes. */
 	public const CATALOGUE_VERSION = '2026.12.04';
@@ -97,7 +97,7 @@ final class Catalogue {
 	}
 
 	/**
-	 * Referrer catalogue: hosts, android app packages and utm_source values, each mapped to an assistant key.
+	 * Referrer catalogue: hosts, path-qualified hosts, android app packages and utm_source values, each mapped to an assistant key.
 	 *
 	 * @return array{hosts: array<string, string>, apps: array<string, string>, utm_sources: array<string, string>}
 	 */

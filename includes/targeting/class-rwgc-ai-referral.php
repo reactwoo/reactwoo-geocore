@@ -236,7 +236,7 @@ class RWGC_AI_Referral {
 		}
 		$referrers = Catalogue::referrers();
 		$keys      = array();
-		foreach ( array( 'hosts', 'apps', 'utm_sources' ) as $group ) {
+		foreach ( array( 'hosts', 'apps', 'utm_sources', 'paths' ) as $group ) {
 			foreach ( isset( $referrers[ $group ] ) && is_array( $referrers[ $group ] ) ? $referrers[ $group ] : array() as $assistant ) {
 				$keys[ (string) $assistant ] = true;
 			}
@@ -281,6 +281,7 @@ class RWGC_AI_Referral {
 				'hosts'       => (object) array(),
 				'apps'        => (object) array(),
 				'utm_sources' => (object) array(),
+				'paths'       => (object) array(),
 			);
 		}
 		$referrers = Catalogue::referrers();
@@ -288,6 +289,7 @@ class RWGC_AI_Referral {
 			'hosts'       => (object) ( isset( $referrers['hosts'] ) ? $referrers['hosts'] : array() ),
 			'apps'        => (object) ( isset( $referrers['apps'] ) ? $referrers['apps'] : array() ),
 			'utm_sources' => (object) ( isset( $referrers['utm_sources'] ) ? $referrers['utm_sources'] : array() ),
+			'paths'       => (object) ( isset( $referrers['paths'] ) ? $referrers['paths'] : array() ),
 		);
 	}
 

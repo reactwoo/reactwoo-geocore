@@ -71,9 +71,13 @@ $rows = array(
 	array( 'cohere-ai', 'cohere-ai', 'cohere', 'cohere', 'other', true, false, 'none' ),
 	array( 'cohere-training-data-crawler', 'cohere-training-data-crawler', 'cohere', 'cohere', 'training', true, false, 'none' ),
 
-	// xAI: no crawler is documented by xAI. These names are reported by third parties only.
+	// xAI: official docs (docs.grok.com / docs.x.ai, including the Web Search tool page and the
+	// documentation index, checked 4 December 2026) name no crawler, user-agent or robots.txt token.
+	// These names are reported by third parties only and stay unverified (documented=false).
 	array( 'GrokBot', 'GrokBot (reported)', 'xai', 'grok', 'other', true, false, 'none' ),
 	array( 'xAI-SearchBot', 'xAI-SearchBot (reported)', 'xai', 'grok', 'search', true, false, 'none' ),
+	// DeepSeek: official docs and terms name no crawler user-agent (checked 4 December 2026).
+	// DeepSeekBot is omitted rather than listed as verified.
 
 	// You.com and other reported AI crawlers.
 	array( 'YouBot', 'YouBot', 'you', 'you', 'search', true, false, 'none' ),

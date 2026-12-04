@@ -236,13 +236,19 @@ final class RWGCAiReferralCacheTest extends TestCase {
 		}
 	}
 
-	public function test_client_catalogue_has_the_three_lookup_tables(): void {
+	public function test_client_catalogue_has_the_lookup_tables(): void {
 		$cat = RWGC_AI_Referral::client_catalogue();
-		foreach ( array( 'hosts', 'apps', 'utm_sources' ) as $k ) {
+		foreach ( array( 'hosts', 'apps', 'utm_sources', 'paths' ) as $k ) {
 			$this->assertArrayHasKey( $k, $cat );
 			$this->assertIsObject( $cat[ $k ] );
 		}
 		$this->assertSame( 'chatgpt', $cat['hosts']->{'chatgpt.com'} );
 		$this->assertFalse( isset( $cat['hosts']->{'google.com'} ) );
+		$this->assertFalse( isset( $cat['hosts']->{'x.com'} ) );
+		$this->assertSame( 'grok', $cat['paths']->{'x.com/i/grok'} );
+		$this->assertSame( 'grok', $cat['hosts']->{'grok.com'} );
+		$this->assertSame( 'deepseek', $cat['hosts']->{'chat.deepseek.com'} );
+		$this->assertSame( 'grok', $cat['utm_sources']->grok );
+		$this->assertSame( 'deepseek', $cat['utm_sources']->deepseek );
 	}
 }

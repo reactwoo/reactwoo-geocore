@@ -71,6 +71,12 @@ final class RWGCAiReferralTest extends TestCase {
 			'utm upper case and www'   => array( null, 'WWW.ChatGPT.com', 'chatgpt' ),
 			'utm wins over referrer'   => array( 'https://claude.ai/', 'chatgpt.com', 'chatgpt' ),
 			'unknown utm falls through' => array( 'https://claude.ai/', 'newsletter', 'claude' ),
+			'grok.com'                  => array( 'https://grok.com/', null, 'grok' ),
+			'grok on x.com'             => array( 'https://x.com/i/grok', null, 'grok' ),
+			'grok on www.x.com deeper'  => array( 'https://www.x.com/i/grok/share/abc', null, 'grok' ),
+			'utm grok'                  => array( null, 'grok', 'grok' ),
+			'deepseek chat'             => array( 'https://chat.deepseek.com/a/chat', null, 'deepseek' ),
+			'utm deepseek'              => array( null, 'deepseek', 'deepseek' ),
 		);
 	}
 
@@ -95,6 +101,12 @@ final class RWGCAiReferralTest extends TestCase {
 			'facebook'                    => array( 'https://l.facebook.com/l.php?u=https://chatgpt.com', null ),
 			'lookalike suffix'            => array( 'https://chatgpt.com.evil.example/', null ),
 			'lookalike prefix'            => array( 'https://notchatgpt.com/', null ),
+			'plain x.com is not Grok'     => array( 'https://x.com/', null ),
+			'x.com home is not Grok'      => array( 'https://x.com/home', null ),
+			'x.com grokbot is not Grok'   => array( 'https://x.com/i/grokbot', null ),
+			'deepseek.com company site'   => array( 'https://deepseek.com/', null ),
+			'utm x.com is not Grok'       => array( null, 'x.com' ),
+			'utm xai is not documented'   => array( null, 'xai' ),
 			'path only'                   => array( 'https://example.org/chatgpt.com', null ),
 			'plain newsletter utm'        => array( null, 'newsletter' ),
 			'google utm'                  => array( null, 'google' ),
@@ -328,7 +340,7 @@ final class RWGCAiReferralTest extends TestCase {
 		$choices = RWGC_AI_Referral::builder_choices();
 		$this->assertSame( 'any', $choices[0]['v'] );
 		$keys = array_column( $choices, 'v' );
-		foreach ( array( 'chatgpt', 'claude', 'perplexity', 'gemini', 'copilot' ) as $k ) {
+		foreach ( array( 'chatgpt', 'claude', 'perplexity', 'gemini', 'copilot', 'grok', 'deepseek' ) as $k ) {
 			$this->assertContains( $k, $keys );
 		}
 		$this->assertNotContains( 'google', $keys, 'google search is not an AI assistant referral' );

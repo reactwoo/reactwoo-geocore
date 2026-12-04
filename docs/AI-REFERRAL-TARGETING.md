@@ -1,17 +1,19 @@
 # AI assistant referral targeting (Core, free)
 
-Show or hide content depending on whether the visit arrived from an AI assistant such as ChatGPT, Claude or Perplexity.
+Show or hide content depending on whether the visit arrived from an AI assistant such as ChatGPT, Claude, Perplexity, Grok or DeepSeek.
 
 ## What counts as an AI referral
 
 A visit counts only when **this request** carries the signal:
 
-1. `utm_source` is a known AI tag (for example `chatgpt.com`, `perplexity`), or
-2. the `Referer` header (in the browser, `document.referrer`) is a known AI assistant host or Android app.
+1. `utm_source` is a known AI tag (for example `chatgpt.com`, `perplexity`, `grok`, `deepseek`), or
+2. the `Referer` header (in the browser, `document.referrer`) is a known AI assistant host, a path-qualified host, or an Android app.
 
 A known `utm_source` wins over the referrer; an unknown one (`newsletter`) does not stop the referrer check.
 
-Not AI referrals, on purpose: Google, Bing, DuckDuckGo and other search engines (even when they show AI answers), social networks, and a search URL that merely contains an assistant's name. Look-alike hosts (`chatgpt.com.evil.example`, `notchatgpt.com`) do not match.
+Not AI referrals, on purpose: Google, Bing, DuckDuckGo and other search engines (even when they show AI answers), social networks, and a search URL that merely contains an assistant's name. Look-alike hosts (`chatgpt.com.evil.example`, `notchatgpt.com`) do not match. Plain `x.com` is not Grok; only `grok.com` and the Grok surface on X (`x.com/i/grok`, including deeper paths such as `/i/grok/share/...`) count. `deepseek.com` is the company site, not an assistant surface; only `chat.deepseek.com` counts as DeepSeek.
+
+OpenAI documents that ChatGPT appends `utm_source=chatgpt.com` on referral URLs. No official automatic `utm_source` is documented for Grok or DeepSeek; the short tags `grok` and `deepseek` are accepted when a site owner or tool uses them.
 
 The referrer and `utm_source` are claims by the visitor's browser or the link. Many assistants and in-app browsers strip both, so this is a lower bound.
 
