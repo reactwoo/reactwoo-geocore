@@ -3,6 +3,29 @@
 ## Status
 done
 
+Opt-in `rwgc_air` is written on `template_redirect` (priority 0) when this request is itself an AI referral, before a classic theme prints the header. Not tagged.
+
+## Files changed
+- `includes/targeting/class-rwgc-ai-referral.php` — `prepare_frontend_response()` sets the session cookie while headers are still open, and only when persistence is on, server cache mode, and the request has its own signal.
+- `includes/targeting/class-rwgc-ai-referral-cache.php` — `mark_response_private()` sends `Cache-Control: private, no-store` for that response without enqueueing the classifier.
+- `tests/Targeting/RWGCAiReferralTest.php` — landing cookie, opt-in, fragment mode, GPC, repeat visit.
+- `tests/Targeting/RWGCAiReferralCacheTest.php` — private mark does not request the script; fragment mode stays cacheable.
+- `CHANGELOG.md` — Unreleased fixed note.
+
+## Not changed
+- No version bump and no tag.
+- Fragment mode still lets the browser script keep the cookie. A page with no AI signal does not send `Set-Cookie`.
+- The classifier is still enqueued from `wp_footer` only after a rule runs.
+
+## Commands
+- `php /tmp/phpunit-9.6.phar --bootstrap tests/bootstrap.php --stderr tests/Targeting/RWGCAiReferralTest.php tests/Targeting/RWGCAiReferralCacheTest.php tests/Targeting/RWGCAiReferralEmptyRenderTest.php` — 79 tests, 214 assertions, OK.
+
+## Remaining errors
+- None from this check.
+
+## Status
+done
+
 Gutenberg save no longer strips backslashes from a page that contains an A/B block or an experience slot. Not tagged.
 
 ## Files changed

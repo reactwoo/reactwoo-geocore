@@ -199,6 +199,29 @@ class RWGC_AI_Referral_Cache {
 		if ( self::$marked || ( '' === $d['cache_control'] && ! $d['donotcachepage'] ) ) {
 			return;
 		}
+		self::apply_private_directives( $d );
+	}
+
+	/**
+	 * Mark this response private before any template output.
+	 *
+	 * Used when the opt-in session cookie is about to be sent. Does not enqueue the
+	 * classifier; that still happens only after a rule is evaluated.
+	 *
+	 * @return void
+	 */
+	public static function mark_response_private() {
+		if ( self::$marked || self::is_fragment() || ! self::is_frontend_request() ) {
+			return;
+		}
+		self::apply_private_directives( self::directives( self::MODE_SERVER, true ) );
+	}
+
+	/**
+	 * @param array{cache_control:string,donotcachepage:bool,litespeed_nocache:bool,script:bool,reclassify:bool} $d Directives.
+	 * @return void
+	 */
+	private static function apply_private_directives( array $d ) {
 		self::$marked = true;
 
 		if ( $d['donotcachepage'] && ! defined( 'DONOTCACHEPAGE' ) ) {
@@ -207,7 +230,7 @@ class RWGC_AI_Referral_Cache {
 		if ( '' !== $d['cache_control'] && ! headers_sent() ) {
 			header( 'Cache-Control: ' . $d['cache_control'] );
 		}
-		if ( $d['litespeed_nocache'] ) {
+		if ( ! empty( $d['litespeed_nocache'] ) ) {
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- LiteSpeed Cache's own hook. A prefixed name would not mark the request uncacheable.
 			do_action( 'litespeed_control_set_nocache', 'reactwoo-geocore AI referral rule' );
 		}
