@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- The plugin header Description now mentions AI assistant referral targeting.
+- The `rwgc_air` cookie disclosure (readme FAQ, External services cookie list, and suggested privacy-policy text) now states that in Server cache mode the server sets the cookie HttpOnly, while in Fragment cache mode a browser script sets it so it is not HttpOnly. The FAQ and External services also clarify that `rwgc_ai_referral_write_cookie` stops only the PHP write; `rwgc_ai_referral_persist` and `rwgc_context_attribution_should_persist` apply in both cache modes.
+
 ## [1.9.32] - 2026-12-07
 
 ### Changed
