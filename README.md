@@ -1,6 +1,6 @@
 # ReactWoo Geo Core
 
-**Version:** 1.9.31  
+**Version:** 1.9.32  
 **Plugin slug:** `reactwoo-geocore`
 
 ## Overview

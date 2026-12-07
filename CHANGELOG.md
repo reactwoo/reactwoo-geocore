@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.32] - 2026-12-07
+
+### Changed
+- Documentation only: the readme cookie list and the suggested privacy-policy text (`wp_add_privacy_policy_content()`) now name the optional first-party session cookie `rwgc_air`. It is set only when Settings → General → AI referral is turned on (off by default), holds only the assistant name (for example “claude”), is not set when the visitor sends Global Privacy Control, can be kept off by a consent plugin, and is never uploaded. Referral behaviour is unchanged.
+- The FAQ and External services sections mention Global Privacy Control and the consent filters `rwgc_ai_referral_persist`, `rwgc_context_attribution_should_persist`, and `rwgc_ai_referral_write_cookie`.
+- The short description and feature list mention AI assistant referral.
+
 ## [1.9.31] - 2026-12-04
 
 ### Added
