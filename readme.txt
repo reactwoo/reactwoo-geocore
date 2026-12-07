@@ -4,15 +4,15 @@ Tags: geo, geolocation, country, location, block
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 1.9.31
+Stable tag: 1.9.32
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Country-targeted content and free A/B tests from your own GeoLite2 database. Read-only WordPress Abilities (WP 6.9+) for the MCP Adapter.
+Country-targeted content, free A/B tests, and AI assistant referral from your own GeoLite2 database. Read-only WP 6.9+ Abilities for the MCP Adapter.
 
 == Description ==
 
-ReactWoo Geo Core provides country-targeted content and free A/B tests for your website. It detects a visitor’s country on your server and lets you use that result in content and rules. Country lookup uses a GeoLite2 Country database that you download with your own MaxMind account. No ReactWoo account is required for the features below. A/B tests are included, with no limit on how many you run.
+ReactWoo Geo Core provides country-targeted content, free A/B tests, and an AI assistant referral condition for your website. It detects a visitor’s country on your server and lets you use that result in content and rules. Country lookup uses a GeoLite2 Country database that you download with your own MaxMind account. No ReactWoo account is required for the features below. A/B tests are included, with no limit on how many you run.
 
 Included:
 
@@ -23,6 +23,7 @@ Included:
 * A REST location endpoint for front-end code, and a capabilities endpoint for discovery
 * The Geo Content block for the block editor
 * Free A/B tests, with no test limit: a Gutenberg A/B Test block, an Elementor variant control, and the [rwgc_ab] shortcode. One view and one conversion are counted per visitor. Those totals are stored on your site as a daily count per arm. The visitor's IP address is not stored
+* An AI assistant referral visibility condition (ChatGPT, Claude, Perplexity, Gemini, Copilot, Grok, DeepSeek…). Optional session persistence is off by default
 * Visibility rules for country and country groups, in Elementor, the block editor, and reusable rules
 * PHP helpers for themes and other plugins
 * On WordPress 6.9 or later, three read-only WordPress Abilities that list installed ReactWoo capabilities, describe one capability, and read site context. When the WordPress MCP Adapter is installed, its MCP clients can list these abilities and administrators can run them. They only read information and do not change settings or content
@@ -101,6 +102,10 @@ WordPress.org installations of Geo Core update from WordPress.org. That build do
 
 Yes, with one limit you should know about. A visit counts as an AI referral from this request's `Referer` header or `utm_source` value only. Many cache layers remove `utm_*` from the query string before WordPress runs (for example LiteSpeed Cache "Drop Query String", or a CDN rule), so the server never sees `utm_source`. Referrer matching is not affected. For pages that use an AI referral rule in the default Server cache mode, a small script on your site (printed in the footer, including when a Geo Content block is hidden on the first view) reads `utm_source` in the browser and, only when the server did not see it, reloads the page once with an `rwgc_air_utm` value so the rule can match. Those pages are already marked not cacheable. In Fragment cache mode the page stays cached and the script marks the page for client-side changes instead. If a cache layer also strips `rwgc_air_utm`, the rule falls back to the referrer only. Many assistants and in-app browsers send neither signal, so counts are a lower bound.
 
+= Does Geo Core set a cookie for AI assistant referrals? =
+
+Only when an administrator turns on Settings → General → AI referral (off by default). Geo Core may then set a first-party session cookie, `rwgc_air`, that holds only the assistant name (for example “claude”). It is not set when the visitor sends Global Privacy Control. A consent plugin can keep it off with the `rwgc_ai_referral_persist`, `rwgc_context_attribution_should_persist`, and `rwgc_ai_referral_write_cookie` filters. The cookie stays on this site and is never uploaded.
+
 = Does Geo Core send visitor analytics? =
 
 Not unless an administrator opts in on the ReactWoo Cloud screen. That choice is off by default. See External services.
@@ -158,7 +163,7 @@ Off by default. An administrator must enable “Share anonymous experience event
 * When it is on, and only while the site is paired, Geo Core sets a first-party cookie named `rwgc_vid` (a random id, about one year). It stores the event type, experience, variant, audience, and goal ids, and an optional order total. Email addresses are removed before anything is queued.
 * Those events are sent to Decision Cloud on a later administrator or scheduled flush. They are not sent while visitor HTML is generated.
 * Turning the setting off stops collection and clears `rwgc_vid`.
-* Other cookies stay on this site and are not uploaded. `rwgc_returning`, `rwgc_rv`, `rwgc_ft`, `rwgc_st`, `rwgc_cc`, and `rwgc_pv` are used for detection, returning visitors, and full-page cache variation. `rwgc_ab` is set only on a response that renders an A/B test (or on the fragment and event routes for that test). It is a signed first-party cookie, lasts about 90 days, and holds a random visitor id, the assigned arm, and view and conversion flags. Search bots and editor previews do not receive it. Telemetry does not upload any of these cookies.
+* Other cookies stay on this site and are not uploaded. `rwgc_returning`, `rwgc_rv`, `rwgc_ft`, `rwgc_st`, `rwgc_cc`, and `rwgc_pv` are used for detection, returning visitors, and full-page cache variation. `rwgc_ab` is set only on a response that renders an A/B test (or on the fragment and event routes for that test). It is a signed first-party cookie, lasts about 90 days, and holds a random visitor id, the assigned arm, and view and conversion flags. Search bots and editor previews do not receive it. Telemetry does not upload any of these cookies. When Settings → General → AI referral is turned on (off by default), Geo Core may set a first-party session cookie, `rwgc_air`, that holds only the assistant name (for example “claude”). It is not set when the browser sends Global Privacy Control, a consent plugin can keep it off with the `rwgc_ai_referral_persist`, `rwgc_context_attribution_should_persist`, and `rwgc_ai_referral_write_cookie` filters, and it is never uploaded.
 
 == Screenshots ==
 
@@ -172,6 +177,11 @@ Off by default. An administrator must enable “Share anonymous experience event
 == Changelog ==
 
 Recent releases are listed here. Older notes: https://github.com/reactwoo/reactwoo-geocore/blob/main/CHANGELOG.md and the history of this file on GitHub.
+
+= 1.9.32 =
+* The readme cookie list and the suggested privacy-policy text now name the optional `rwgc_air` session cookie (Settings → General → AI referral; off by default). It holds only the assistant name, is not set when the visitor sends Global Privacy Control, can be kept off by a consent plugin, and is never uploaded.
+* The FAQ and External services sections mention Global Privacy Control and the consent filters `rwgc_ai_referral_persist`, `rwgc_context_attribution_should_persist`, and `rwgc_ai_referral_write_cookie`.
+* The short description and feature list mention AI assistant referral.
 
 = 1.9.31 =
 * New: AI assistant referral visibility condition (ChatGPT, Claude, Perplexity, Gemini, Copilot, Grok, DeepSeek…), including an Any AI assistant preset. A visit matches from this request's Referer or utm_source only.
@@ -377,6 +387,9 @@ Recent releases are listed here. Older notes: https://github.com/reactwoo/reactw
 * **Gate D:** Request-time Decision Runtime evaluates the cached Cloud manifest for Experience Slots. Portal `op`/`type` conditions alias to `operator`/`capability`. No Cloud HTTP on the visitor path.
 
 == Upgrade Notice ==
+
+= 1.9.32 =
+Names the optional rwgc_air session cookie in the readme and the suggested privacy policy. No change to referral behaviour.
 
 = 1.9.31 =
 Adds an AI assistant referral visibility condition (ChatGPT, Claude, Perplexity, Gemini, Copilot, Grok, DeepSeek…) and fixes the first-view reload when a cache layer has stripped utm_source.
