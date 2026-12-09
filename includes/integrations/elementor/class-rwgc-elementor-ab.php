@@ -28,7 +28,13 @@ final class RWGC_Elementor_AB {
 	const SETTING_NOTICE   = 'rwgc_ab_notice';
 	const SETTING_PAIR     = 'rwgc_ab_pair_ok';
 
-	const SECTION_ID = 'rwgc_ab_test';
+	/**
+	 * Section id for the Advanced-tab A/B panel.
+	 *
+	 * Must not equal SETTING_TEST (`rwgc_ab_test`). Elementor stores sections and controls
+	 * in the same stack, and rejects a second control with the same name.
+	 */
+	const SECTION_ID = 'rwgc_ab_test_section';
 
 	/**
 	 * @var string[]
