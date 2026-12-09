@@ -95,6 +95,13 @@ DEV_VENDOR_PREFIXES = (
     "vendor/theseer/",
 )
 
+# Composer writes this only when a "files" autoload entry exists, which in this
+# project comes from dev packages (PHPUnit, myclabs/deep-copy). Production
+# vendor from `composer install --no-dev` has no such file.
+DEV_VENDOR_FILES = (
+    "vendor/composer/autoload_files.php",
+)
+
 
 INCLUDE_DIRS = [
     "admin",
@@ -146,6 +153,8 @@ def is_dev_vendor_rel(rel: str) -> bool:
         name = prefix.rstrip("/")
         if path == name or path.startswith(prefix):
             return True
+    if path in DEV_VENDOR_FILES:
+        return True
     return False
 
 

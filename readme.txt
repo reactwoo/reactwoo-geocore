@@ -4,7 +4,7 @@ Tags: geo, geolocation, country, location, block
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 1.9.32
+Stable tag: 1.9.33
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -177,6 +177,11 @@ Off by default. An administrator must enable “Share anonymous experience event
 == Changelog ==
 
 Recent releases are listed here. Older notes: https://github.com/reactwoo/reactwoo-geocore/blob/main/CHANGELOG.md and the history of this file on GitHub.
+
+= 1.9.33 =
+* Fixed: in Elementor, the A/B Test picker in the Advanced tab could be missing on sections, columns, containers, and widgets, and Elementor showed a notice on each page load. The Test picker is shown again. Saved A/B test settings are unchanged.
+* Changed: the plugin header Description now mentions AI assistant referral targeting.
+* Changed: the `rwgc_air` cookie disclosure (FAQ, External services cookie list, and suggested privacy-policy text) now explains that the cookie is HttpOnly in Server cache mode and not HttpOnly in Fragment cache mode.
 
 = 1.9.32 =
 * The readme cookie list and the suggested privacy-policy text now name the optional `rwgc_air` session cookie (Settings → General → AI referral; off by default). It holds only the assistant name, is not set when the visitor sends Global Privacy Control, can be kept off by a consent plugin, and is never uploaded.
@@ -387,6 +392,9 @@ Recent releases are listed here. Older notes: https://github.com/reactwoo/reactw
 * **Gate D:** Request-time Decision Runtime evaluates the cached Cloud manifest for Experience Slots. Portal `op`/`type` conditions alias to `operator`/`capability`. No Cloud HTTP on the visitor path.
 
 == Upgrade Notice ==
+
+= 1.9.33 =
+Fixes the Elementor A/B Test picker missing from the Advanced tab and the Elementor notice on each page load. Also clarifies the rwgc_air cookie disclosure for Server and Fragment cache modes.
 
 = 1.9.32 =
 Names the optional rwgc_air session cookie in the readme and the suggested privacy policy. No change to referral behaviour.

@@ -132,6 +132,7 @@ def main() -> None:
         ("vendor/bin/phpunit", True),
         ("vendor/geoip2/geoip2/src/Database/Reader.php", False),
         ("vendor/composer/autoload_static.php", False),
+        ("vendor/composer/autoload_files.php", True),
     ):
         check("dev-vendor path %s" % rel, PACKAGE.is_dev_vendor_rel(rel) is expect)
 

@@ -25,6 +25,7 @@ vendor/nikic
 vendor/myclabs
 vendor/sebastian
 vendor/theseer
+vendor/composer/autoload_files.php
 vendor/doctrine
 
 # Library examples, nested tests, docs, and maintainer scripts.
