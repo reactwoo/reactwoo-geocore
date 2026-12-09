@@ -9,7 +9,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-$rwgc_variant_wizard_url = admin_url( 'admin.php?page=rwgc-workflow-variant' );
+$rwgc_page_versions_available = class_exists( 'RWGC_Admin_Targeting_Nav', false )
+	? RWGC_Admin_Targeting_Nav::page_versions_available()
+	: ( function_exists( 'rwgc_page_variants_available' ) && rwgc_page_variants_available() );
+$rwgc_variant_wizard_url      = $rwgc_page_versions_available ? admin_url( 'admin.php?page=rwgc-workflow-variant' ) : '';
 $rwgc_rules_create_url   = function_exists( 'rwgc_app_url' )
 	? rwgc_app_url( 'targeting', 'rwgc-visibility-rules' ) . '&rwgc_edit=new'
 	: admin_url( 'admin.php?page=rwgc-visibility-rules&rwgc_edit=new' );
@@ -47,6 +50,7 @@ $rwgc_platform_shell     = function_exists( 'rwgc_uses_platform_shell' ) && rwgc
 		class="rwgc-targeting-assistant rwgc-targeting-workspace"
 		id="rwgc-targeting-assistant"
 		data-variant-url="<?php echo esc_url( $rwgc_variant_wizard_url ); ?>"
+		data-page-versions-available="<?php echo $rwgc_page_versions_available ? '1' : '0'; ?>"
 		data-rules-url="<?php echo esc_url( $rwgc_rules_create_url ); ?>"
 		data-experiences-url="<?php echo esc_url( $rwgc_experiences_url ); ?>"
 		data-exp-state="<?php echo esc_attr( (string) ( $rwgc_exp_status['state'] ?? '' ) ); ?>"

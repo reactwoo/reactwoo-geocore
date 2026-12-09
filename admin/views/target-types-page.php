@@ -17,13 +17,17 @@ $rwgc_audiences               = isset( $rwgc_portable_ctx['audiences'] ) && is_a
 $rwgc_campaigns               = isset( $rwgc_portable_ctx['campaigns'] ) && is_array( $rwgc_portable_ctx['campaigns'] ) ? $rwgc_portable_ctx['campaigns'] : array();
 $rwgc_help                    = isset( $rwgc_portable_ctx['help_urls'] ) && is_array( $rwgc_portable_ctx['help_urls'] ) ? $rwgc_portable_ctx['help_urls'] : array();
 
-$rwgc_quick_actions = array(
-	array(
+$rwgc_page_versions_available = class_exists( 'RWGC_Admin_Targeting_Nav', false )
+	? RWGC_Admin_Targeting_Nav::page_versions_available()
+	: ( function_exists( 'rwgc_page_variants_available' ) && rwgc_page_variants_available() );
+$rwgc_quick_actions = array();
+if ( $rwgc_page_versions_available ) {
+	$rwgc_quick_actions[] = array(
 		'url'     => function_exists( 'rwgc_app_url' ) ? rwgc_app_url( 'targeting', 'rwgc-suite-variants' ) : admin_url( 'admin.php?page=rwgc-suite-variants' ),
 		'label'   => __( 'Variants', 'reactwoo-geocore' ),
 		'primary' => true,
-	),
-);
+	);
+}
 if ( defined( 'RWGO_VERSION' ) ) {
 	$rwgc_quick_actions[] = array(
 		'url'   => admin_url( 'admin.php?page=rwgo-dashboard' ),

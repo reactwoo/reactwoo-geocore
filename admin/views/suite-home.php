@@ -139,7 +139,14 @@ $rwgc_readiness = isset( $rwgc_readiness ) && is_array( $rwgc_readiness ) ? $rwg
 	</section>
 
 	<p class="rwgc-suite-wizard-footer">
+		<?php
+		$rwgc_page_versions_available = class_exists( 'RWGC_Admin_Targeting_Nav', false )
+			? RWGC_Admin_Targeting_Nav::page_versions_available()
+			: ( function_exists( 'rwgc_page_variants_available' ) && rwgc_page_variants_available() );
+		if ( $rwgc_page_versions_available ) :
+			?>
 		<a href="<?php echo esc_url( admin_url( 'admin.php?page=rwgc-suite-variants' ) ); ?>" class="button"><?php esc_html_e( 'Page versions', 'reactwoo-geocore' ); ?></a>
+		<?php endif; ?>
 		<a href="<?php echo esc_url( admin_url( 'admin.php?page=rwgc-getting-started' ) ); ?>" class="button"><?php esc_html_e( 'Getting Started', 'reactwoo-geocore' ); ?></a>
 	</p>
 </div>

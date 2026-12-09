@@ -5064,7 +5064,24 @@
 		appendAssistant( chatHtml );
 	}
 
+	function pageVersionsAvailable() {
+		return String( $( '#rwgc-targeting-assistant' ).data( 'page-versions-available' ) ) !== '0';
+	}
+
+	function isPageVersionWizardUrl( url ) {
+		return typeof url === 'string' && url.indexOf( 'page=rwgc-workflow-variant' ) !== -1;
+	}
+
 	function persistPortableAndGo( url ) {
+		var $root = $( '#rwgc-targeting-assistant' );
+		var target = url || $root.data( 'variant-url' );
+		var wizardTarget = ! target || isPageVersionWizardUrl( target ) || String( target ).charAt( 0 ) === '?';
+		if ( ! pageVersionsAvailable() && wizardTarget ) {
+			appendAssistant(
+				'<p>' + esc( i18n.pageVersionsNeedPro || 'Page versions need Geo Core Pro with an active licence.' ) + '</p>'
+			);
+			return;
+		}
 		if ( state.proposal && state.proposal.portable_rule_set ) {
 			try {
 				sessionStorage.setItem(
@@ -5073,7 +5090,7 @@
 				);
 			} catch ( e ) {}
 		}
-		window.location.href = url || $( '#rwgc-targeting-assistant' ).data( 'variant-url' );
+		window.location.href = target;
 	}
 
 	function goWorkflowFromProposal() {
