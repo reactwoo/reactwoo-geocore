@@ -34,6 +34,19 @@ class RWGC_Admin_Targeting_Nav {
 	}
 
 	/**
+	 * Whether Geo Core Pro can serve the Page versions screens.
+	 *
+	 * Uses the `rwgc_page_variants_available` filter, which Pro answers with
+	 * RWGCP_Bootstrap::is_licensed() (the same check as RWGCP_Page_Versions::boot()).
+	 * Defaults to false when Pro is absent.
+	 *
+	 * @return bool
+	 */
+	public static function page_versions_available() {
+		return function_exists( 'rwgc_page_variants_available' ) && rwgc_page_variants_available();
+	}
+
+	/**
 	 * @return void
 	 */
 	public static function init() {
@@ -83,6 +96,12 @@ class RWGC_Admin_Targeting_Nav {
 
 		if ( isset( $routes['rwgc-suite-variants'] ) ) {
 			$routes['rwgc-suite-variants']['section'] = 'targeting';
+		}
+
+		// Core lists the Variants tab, but the Page versions screens are registered by
+		// Geo Core Pro only when it is licensed. Hide the tab when Pro cannot serve it.
+		if ( isset( $routes['rwgc-suite-variants'] ) && ! self::page_versions_available() ) {
+			unset( $routes['rwgc-suite-variants'] );
 		}
 
 		foreach ( $routes as $slug => $route ) {
