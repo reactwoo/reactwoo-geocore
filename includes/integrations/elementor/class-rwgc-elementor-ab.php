@@ -29,12 +29,18 @@ final class RWGC_Elementor_AB {
 	const SETTING_PAIR     = 'rwgc_ab_pair_ok';
 
 	/**
-	 * Section id for the Advanced-tab A/B panel.
+	 * Atomic V4 sibling section id. Not registered through add_control_to_stack().
+	 */
+	const SECTION_ID = 'rwgc_ab_test';
+
+	/**
+	 * Classic Advanced-tab section id.
 	 *
 	 * Must not equal SETTING_TEST (`rwgc_ab_test`). Elementor stores sections and controls
-	 * in the same stack, and rejects a second control with the same name.
+	 * in the same stack, and rejects a second control with the same name, which dropped
+	 * the Test picker and raised a notice.
 	 */
-	const SECTION_ID = 'rwgc_ab_test_section';
+	const CLASSIC_SECTION_ID = 'rwgc_ab_test_section';
 
 	/**
 	 * @var string[]
@@ -222,7 +228,7 @@ final class RWGC_Elementor_AB {
 		}
 
 		$controls = method_exists( $element, 'get_controls' ) ? $element->get_controls() : array();
-		if ( is_array( $controls ) && isset( $controls[ self::SECTION_ID ] ) ) {
+		if ( is_array( $controls ) && isset( $controls[ self::CLASSIC_SECTION_ID ] ) ) {
 			return;
 		}
 		$guard = method_exists( $element, 'get_unique_name' ) ? (string) $element->get_unique_name() : '';
@@ -242,7 +248,7 @@ final class RWGC_Elementor_AB {
 		);
 
 		$element->start_controls_section(
-			self::SECTION_ID,
+			self::CLASSIC_SECTION_ID,
 			array(
 				'label' => __( 'A/B test', 'reactwoo-geocore' ),
 				'tab'   => $manager::TAB_ADVANCED,
