@@ -18,8 +18,9 @@ final class RWGC_Elementor_ABControlRegistrationTest extends TestCase {
 	}
 
 	public function test_section_id_does_not_collide_with_test_setting(): void {
-		$this->assertNotSame( \RWGC_Elementor_AB::SECTION_ID, \RWGC_Elementor_AB::SETTING_TEST );
-		$this->assertSame( 'rwgc_ab_test_section', \RWGC_Elementor_AB::SECTION_ID );
+		$this->assertNotSame( \RWGC_Elementor_AB::CLASSIC_SECTION_ID, \RWGC_Elementor_AB::SETTING_TEST );
+		$this->assertSame( 'rwgc_ab_test_section', \RWGC_Elementor_AB::CLASSIC_SECTION_ID );
+		$this->assertSame( 'rwgc_ab_test', \RWGC_Elementor_AB::SECTION_ID );
 		$this->assertSame( 'rwgc_ab_test', \RWGC_Elementor_AB::SETTING_TEST );
 	}
 
