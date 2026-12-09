@@ -68,11 +68,16 @@ rwgc_wporg_assert( 'readme names Global Privacy Control', false !== strpos( $rea
 rwgc_wporg_assert( 'readme names rwgc_ai_referral_persist', false !== strpos( $readme, '`rwgc_ai_referral_persist`' ) );
 rwgc_wporg_assert( 'readme names rwgc_context_attribution_should_persist', false !== strpos( $readme, '`rwgc_context_attribution_should_persist`' ) );
 rwgc_wporg_assert( 'readme names rwgc_ai_referral_write_cookie', false !== strpos( $readme, '`rwgc_ai_referral_write_cookie`' ) );
+rwgc_wporg_assert( 'readme says Server mode cookie is HttpOnly', false !== strpos( $readme, 'In Server cache mode the cookie is set by the server and is HttpOnly' ) );
+rwgc_wporg_assert( 'readme says Fragment mode cookie is not HttpOnly', false !== strpos( $readme, 'In Fragment cache mode it is set by a script in the browser, so it is not HttpOnly' ) );
+rwgc_wporg_assert( 'readme says write_cookie does not affect Fragment mode', false !== strpos( $readme, 'it does not affect the Fragment-mode script' ) );
+rwgc_wporg_assert( 'suggested privacy policy mentions HttpOnly modes', false !== strpos( $telemetry, 'In Server cache mode the cookie is set by the server and is HttpOnly' ) && false !== strpos( $telemetry, 'so it is not HttpOnly' ) );
+rwgc_wporg_assert( 'plugin header Description mentions AI assistant referral targeting', false !== strpos( $main, 'AI assistant referral targeting' ) );
 rwgc_wporg_assert( 'suggested privacy policy names rwgc_air', false !== strpos( $telemetry, 'rwgc_air' ) );
 rwgc_wporg_assert( 'suggested privacy policy mentions Global Privacy Control', false !== strpos( $telemetry, 'Global Privacy Control' ) );
 rwgc_wporg_assert( 'readme tested up to 7.2', false !== strpos( $readme, 'Tested up to: 7.2' ) );
-rwgc_wporg_assert( 'readme stable tag matches header', false !== strpos( $readme, 'Stable tag: 1.9.32' ) && false !== strpos( $main, 'Version: 1.9.32' ) );
-rwgc_wporg_assert( 'version constant is 1.9.32', false !== strpos( $main, "define( 'RWGC_VERSION', '1.9.32' );" ) );
+rwgc_wporg_assert( 'readme stable tag matches header', false !== strpos( $readme, 'Stable tag: 1.9.33' ) && false !== strpos( $main, 'Version: 1.9.33' ) );
+rwgc_wporg_assert( 'version constant is 1.9.33', false !== strpos( $main, "define( 'RWGC_VERSION', '1.9.33' );" ) );
 rwgc_wporg_assert( 'faq does not include utm as free', false === strpos( $readme, 'Request parameters such as `utm_source` and `gclid` are included' ) );
 rwgc_wporg_assert( 'readme does not advertise a free page-variant cap', false === strpos( $readme, 'Page Variant Routing (free)' ) && false === strpos( $readme, '1 secondary' ) );
 rwgc_wporg_assert( 'distignore keeps composer.json', ! (bool) preg_match( '/^composer\\.json$/m', $distignore ) );

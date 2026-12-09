@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.33] - 2026-12-09
+
+### Fixed
+- Elementor: the A/B Test picker in the Advanced tab could be missing on sections, columns, containers, and widgets, and Elementor showed a “Cannot redeclare control” notice on each page load. The A/B panel now uses its own section name, so the Test picker is shown again. Saved A/B test settings are unchanged.
+
+### Changed
+- The plugin header Description now mentions AI assistant referral targeting.
+- The `rwgc_air` cookie disclosure (readme FAQ, External services cookie list, and suggested privacy-policy text) now states that in Server cache mode the server sets the cookie HttpOnly, while in Fragment cache mode a browser script sets it so it is not HttpOnly. The FAQ and External services also clarify that `rwgc_ai_referral_write_cookie` stops only the PHP write; `rwgc_ai_referral_persist` and `rwgc_context_attribution_should_persist` apply in both cache modes.
+- Packaging: the ReactWoo zip no longer includes `vendor/composer/autoload_files.php`, a Composer file generated only when development packages are installed.
+
 ## [1.9.32] - 2026-12-07
 
 ### Changed

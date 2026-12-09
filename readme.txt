@@ -4,7 +4,7 @@ Tags: geo, geolocation, country, location, block
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 1.9.32
+Stable tag: 1.9.33
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -104,7 +104,7 @@ Yes, with one limit you should know about. A visit counts as an AI referral from
 
 = Does Geo Core set a cookie for AI assistant referrals? =
 
-Only when an administrator turns on Settings → General → AI referral (off by default). Geo Core may then set a first-party session cookie, `rwgc_air`, that holds only the assistant name (for example “claude”). It is not set when the visitor sends Global Privacy Control. A consent plugin can keep it off with the `rwgc_ai_referral_persist`, `rwgc_context_attribution_should_persist`, and `rwgc_ai_referral_write_cookie` filters. The cookie stays on this site and is never uploaded.
+Only when an administrator turns on Settings → General → AI referral (off by default). Geo Core may then set a first-party session cookie, `rwgc_air`, that holds only the assistant name (for example “claude”). It is not set when the visitor sends Global Privacy Control. The cookie stays on this site and is never uploaded. In Server cache mode the cookie is set by the server and is HttpOnly. In Fragment cache mode it is set by a script in the browser, so it is not HttpOnly. A consent plugin can keep it off in both cache modes with the `rwgc_ai_referral_persist` and `rwgc_context_attribution_should_persist` filters. The `rwgc_ai_referral_write_cookie` filter can stop the server from setting the cookie; it does not affect the Fragment-mode script.
 
 = Does Geo Core send visitor analytics? =
 
@@ -163,7 +163,7 @@ Off by default. An administrator must enable “Share anonymous experience event
 * When it is on, and only while the site is paired, Geo Core sets a first-party cookie named `rwgc_vid` (a random id, about one year). It stores the event type, experience, variant, audience, and goal ids, and an optional order total. Email addresses are removed before anything is queued.
 * Those events are sent to Decision Cloud on a later administrator or scheduled flush. They are not sent while visitor HTML is generated.
 * Turning the setting off stops collection and clears `rwgc_vid`.
-* Other cookies stay on this site and are not uploaded. `rwgc_returning`, `rwgc_rv`, `rwgc_ft`, `rwgc_st`, `rwgc_cc`, and `rwgc_pv` are used for detection, returning visitors, and full-page cache variation. `rwgc_ab` is set only on a response that renders an A/B test (or on the fragment and event routes for that test). It is a signed first-party cookie, lasts about 90 days, and holds a random visitor id, the assigned arm, and view and conversion flags. Search bots and editor previews do not receive it. Telemetry does not upload any of these cookies. When Settings → General → AI referral is turned on (off by default), Geo Core may set a first-party session cookie, `rwgc_air`, that holds only the assistant name (for example “claude”). It is not set when the browser sends Global Privacy Control, a consent plugin can keep it off with the `rwgc_ai_referral_persist`, `rwgc_context_attribution_should_persist`, and `rwgc_ai_referral_write_cookie` filters, and it is never uploaded.
+* Other cookies stay on this site and are not uploaded. `rwgc_returning`, `rwgc_rv`, `rwgc_ft`, `rwgc_st`, `rwgc_cc`, and `rwgc_pv` are used for detection, returning visitors, and full-page cache variation. `rwgc_ab` is set only on a response that renders an A/B test (or on the fragment and event routes for that test). It is a signed first-party cookie, lasts about 90 days, and holds a random visitor id, the assigned arm, and view and conversion flags. Search bots and editor previews do not receive it. Telemetry does not upload any of these cookies. When Settings → General → AI referral is turned on (off by default), Geo Core may set a first-party session cookie, `rwgc_air`, that holds only the assistant name (for example “claude”). It is not set when the browser sends Global Privacy Control, and it is never uploaded. In Server cache mode the cookie is set by the server and is HttpOnly. In Fragment cache mode it is set by a script in the browser, so it is not HttpOnly. A consent plugin can keep it off in both cache modes with the `rwgc_ai_referral_persist` and `rwgc_context_attribution_should_persist` filters. The `rwgc_ai_referral_write_cookie` filter can stop the server from setting the cookie; it does not affect the Fragment-mode script.
 
 == Screenshots ==
 
@@ -177,6 +177,11 @@ Off by default. An administrator must enable “Share anonymous experience event
 == Changelog ==
 
 Recent releases are listed here. Older notes: https://github.com/reactwoo/reactwoo-geocore/blob/main/CHANGELOG.md and the history of this file on GitHub.
+
+= 1.9.33 =
+* Fixed: in Elementor, the A/B Test picker in the Advanced tab could be missing on sections, columns, containers, and widgets, and Elementor showed a notice on each page load. The Test picker is shown again. Saved A/B test settings are unchanged.
+* Changed: the plugin header Description now mentions AI assistant referral targeting.
+* Changed: the `rwgc_air` cookie disclosure (FAQ, External services cookie list, and suggested privacy-policy text) now explains that the cookie is HttpOnly in Server cache mode and not HttpOnly in Fragment cache mode.
 
 = 1.9.32 =
 * The readme cookie list and the suggested privacy-policy text now name the optional `rwgc_air` session cookie (Settings → General → AI referral; off by default). It holds only the assistant name, is not set when the visitor sends Global Privacy Control, can be kept off by a consent plugin, and is never uploaded.
@@ -387,6 +392,9 @@ Recent releases are listed here. Older notes: https://github.com/reactwoo/reactw
 * **Gate D:** Request-time Decision Runtime evaluates the cached Cloud manifest for Experience Slots. Portal `op`/`type` conditions alias to `operator`/`capability`. No Cloud HTTP on the visitor path.
 
 == Upgrade Notice ==
+
+= 1.9.33 =
+Fixes the Elementor A/B Test picker missing from the Advanced tab and the Elementor notice on each page load. Also clarifies the rwgc_air cookie disclosure for Server and Fragment cache modes.
 
 = 1.9.32 =
 Names the optional rwgc_air session cookie in the readme and the suggested privacy policy. No change to referral behaviour.

@@ -219,7 +219,7 @@ final class RWGCAiReferralCacheTest extends TestCase {
 			define( 'RWGC_URL', 'https://example.test/wp-content/plugins/reactwoo-geocore/' );
 		}
 		if ( ! defined( 'RWGC_VERSION' ) ) {
-			define( 'RWGC_VERSION', '1.9.32' );
+			define( 'RWGC_VERSION', '1.9.33' );
 		}
 		$GLOBALS['rwgc_test_scripts']            = array();
 		$GLOBALS['rwgc_test_registered_scripts'] = array();
