@@ -58,6 +58,50 @@ class RWGC_AI_Referral {
 		if ( function_exists( 'add_filter' ) ) {
 			add_filter( 'rwgc_portable_targeting_editor_context', array( __CLASS__, 'add_builder_field' ), 20 );
 		}
+		if ( function_exists( 'add_action' ) ) {
+			// Before header.php. A classic theme echoes the header before the body, and setcookie()
+			// after that never reaches the browser, so the next page cannot remember the assistant.
+			add_action( 'template_redirect', array( __CLASS__, 'prepare_frontend_response' ), 0 );
+		}
+	}
+
+	/**
+	 * Persist this request's own AI referral before the template prints.
+	 *
+	 * The cookie is otherwise written while a visibility rule renders in the body. On a classic
+	 * theme, Elementor, Divi, or Bricks, that is after the header has been sent, so the opt-in
+	 * session cookie never sticks and the next page is not an AI visit. Fragment mode is left
+	 * alone: the page stays cacheable and the browser script keeps the cookie.
+	 *
+	 * A new Set-Cookie is sent only for a landing that carries its own signal. The response is
+	 * marked private first so a page cache does not store that header and replay it.
+	 *
+	 * @return void
+	 */
+	public static function prepare_frontend_response() {
+		if ( ! class_exists( 'RWGC_AI_Referral_Cache', false ) ) {
+			return;
+		}
+		if ( ! RWGC_AI_Referral_Cache::is_frontend_request() || RWGC_AI_Referral_Cache::is_fragment() ) {
+			return;
+		}
+		if ( function_exists( 'is_feed' ) && is_feed() ) {
+			return;
+		}
+		if ( ! self::persistence_enabled() ) {
+			return;
+		}
+		$match = self::from_request();
+		if ( ! is_array( $match ) ) {
+			return;
+		}
+		$assistant = (string) $match['assistant'];
+		$same      = isset( $_COOKIE[ self::COOKIE ] ) && (string) $_COOKIE[ self::COOKIE ] === $assistant;
+		if ( $same ) {
+			return;
+		}
+		RWGC_AI_Referral_Cache::mark_response_private();
+		self::write_cookie( $assistant );
 	}
 
 	/**

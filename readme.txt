@@ -4,7 +4,7 @@ Tags: geo, geolocation, country, location, block
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 1.9.34
+Stable tag: 1.9.35
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -177,6 +177,10 @@ Off by default. An administrator must enable “Share anonymous experience event
 == Changelog ==
 
 Recent releases are listed here. Older notes: https://github.com/reactwoo/reactwoo-geocore/blob/main/CHANGELOG.md and the history of this file on GitHub.
+
+= 1.9.35 =
+* Fixed: the attribution cookies (`rwgc_rv`, `rwgc_returning`, `rwgc_ft`, `rwgc_st`) are now written on `template_redirect`, before the theme prints, so a first or returning visit still gets its cookies even when a widget asks for the visitor context late in the page. The filter `rwgc_context_attribution_persist_early` turns this early write off.
+* Fixed: the opt-in AI referral session cookie (`rwgc_air`) is set on `template_redirect`, before the theme prints the header, so the next page in the visit still matches the assistant. (From PR #129.)
 
 = 1.9.34 =
 * Fixed: returning-visitor and attribution cookies are no longer written after the page has started output. A Weather Strip render no longer prints “headers already sent”.
@@ -395,6 +399,9 @@ Recent releases are listed here. Older notes: https://github.com/reactwoo/reactw
 * **Gate D:** Request-time Decision Runtime evaluates the cached Cloud manifest for Experience Slots. Portal `op`/`type` conditions alias to `operator`/`capability`. No Cloud HTTP on the visitor path.
 
 == Upgrade Notice ==
+
+= 1.9.35 =
+Attribution cookies are now written before the theme prints, and the opt-in AI referral session cookie is set before the header too.
 
 = 1.9.34 =
 Returning-visitor and attribution cookies are skipped once the page has started output, so a late Weather Strip render no longer warns.

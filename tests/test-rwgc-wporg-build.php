@@ -76,8 +76,8 @@ rwgc_wporg_assert( 'plugin header Description mentions AI assistant referral tar
 rwgc_wporg_assert( 'suggested privacy policy names rwgc_air', false !== strpos( $telemetry, 'rwgc_air' ) );
 rwgc_wporg_assert( 'suggested privacy policy mentions Global Privacy Control', false !== strpos( $telemetry, 'Global Privacy Control' ) );
 rwgc_wporg_assert( 'readme tested up to 7.2', false !== strpos( $readme, 'Tested up to: 7.2' ) );
-rwgc_wporg_assert( 'readme stable tag matches header', false !== strpos( $readme, 'Stable tag: 1.9.34' ) && false !== strpos( $main, 'Version: 1.9.34' ) );
-rwgc_wporg_assert( 'version constant is 1.9.34', false !== strpos( $main, "define( 'RWGC_VERSION', '1.9.34' );" ) );
+rwgc_wporg_assert( 'readme stable tag matches header', false !== strpos( $readme, 'Stable tag: 1.9.35' ) && false !== strpos( $main, 'Version: 1.9.35' ) );
+rwgc_wporg_assert( 'version constant is 1.9.35', false !== strpos( $main, "define( 'RWGC_VERSION', '1.9.35' );" ) );
 rwgc_wporg_assert( 'faq does not include utm as free', false === strpos( $readme, 'Request parameters such as `utm_source` and `gclid` are included' ) );
 rwgc_wporg_assert( 'readme does not advertise a free page-variant cap', false === strpos( $readme, 'Page Variant Routing (free)' ) && false === strpos( $readme, '1 secondary' ) );
 rwgc_wporg_assert( 'distignore keeps composer.json', ! (bool) preg_match( '/^composer\\.json$/m', $distignore ) );

@@ -196,6 +196,30 @@ final class RWGCAiReferralCacheTest extends TestCase {
 		$this->assertSame( 'rwgc_air_utm', $cfg['param'] );
 	}
 
+	/**
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_mark_response_private_defines_donotcachepage_without_the_script(): void {
+		$this->assertFalse( defined( 'DONOTCACHEPAGE' ) );
+		RWGC_AI_Referral_Cache::mark_response_private();
+		$this->assertTrue( defined( 'DONOTCACHEPAGE' ) );
+		$this->assertFalse( RWGC_AI_Referral_Cache::script_is_needed(), 'the classifier is still only for a page that evaluated a rule' );
+	}
+
+	/**
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_mark_response_private_does_nothing_in_fragment_mode(): void {
+		$GLOBALS['rwgc_test_filters']['rwgc_ai_referral_cache_mode'] = static function () {
+			return 'fragment';
+		};
+		RWGC_AI_Referral_Cache::mark_response_private();
+		$this->assertFalse( defined( 'DONOTCACHEPAGE' ) );
+		$this->assertFalse( RWGC_AI_Referral_Cache::script_is_needed() );
+	}
+
 	public function test_footer_hook_does_nothing_when_no_rule_ran(): void {
 		$this->boot_script_stubs();
 		RWGC_AI_Referral_Cache::enqueue_pending_script();
@@ -219,7 +243,7 @@ final class RWGCAiReferralCacheTest extends TestCase {
 			define( 'RWGC_URL', 'https://example.test/wp-content/plugins/reactwoo-geocore/' );
 		}
 		if ( ! defined( 'RWGC_VERSION' ) ) {
-			define( 'RWGC_VERSION', '1.9.34' );
+			define( 'RWGC_VERSION', '1.9.35' );
 		}
 		$GLOBALS['rwgc_test_scripts']            = array();
 		$GLOBALS['rwgc_test_registered_scripts'] = array();
