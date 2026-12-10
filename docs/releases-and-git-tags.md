@@ -1,6 +1,10 @@
 # Releases, git tags, and staging builds
 
-Use the same workflow for **ReactWoo Geo Core**, **Geo Elementor**, and the **Geo satellite** plugins (**reactwoo-geo-ai**, **reactwoo-geo-optimise**, **reactwoo-geo-commerce**): bump the plugin version, commit, tag, push, then deploy or copy the build to staging.
+Use the **PR-then-tag** workflow for **ReactWoo Geo Core**: version bump pull request → merge with a merge commit → push **only** the `v*` tag on the merged `main` commit. Never `git push origin main`. Geo Elementor and the Geo satellite plugins (**reactwoo-geo-ai**, **reactwoo-geo-optimise**, **reactwoo-geo-commerce**) follow the same order once their `main` is protected too.
+
+> **Geo Core `main` is protected** by repository ruleset **29187372** ("Protect main: pull request required"). Direct pushes to `main` are rejected with `GH013: Repository rule violations found … Changes must be made through a pull request.` Force pushes and deletion of `main` are blocked too. Tag pushes are not restricted, so the release tag is pushed on its own.
+>
+> **No agent pushes to main or creates/pushes a release tag without Paul's explicit approval.**
 
 ## Canonical ReactWoo Geo Core slug (all plugins)
 
@@ -31,55 +35,79 @@ Running **`npm run package:zip`** executes **`scripts/package_zip.py`**, which r
 
 **Changing the folder/slug** (e.g. renaming the plugin directory in the zip) creates a **new** plugin identity in WordPress: the site may show **two** plugins until the old one is **deactivated and deleted**. Do not rely on “update in place” across different `pluginFolder` values. Coordinate a **version bump**, **annotated git tag**, fresh **`package:zip`**, and license **`packages.slug`** / API product keys if those reference the old slug.
 
-## 1. Version bump (before tag)
+## 1. Version bump pull request
 
-1. Set **`Version:`** in the main plugin PHP file (e.g. `reactwoo-geocore.php`, `reactwoo-geo-ai.php`) to the new semver (project style often uses **four segments**, e.g. `0.1.12.0`).
-2. Match the same value in any **`define( 'RWGC_VERSION', ... )`** (or `RWGA_VERSION` / `RWGO_VERSION` / `RWGCM_VERSION`) if present.
-3. Update **`readme.txt`** **`Stable tag:`** and add a **Changelog** entry for the release.
-4. Commit with a clear message, e.g. `Release 0.1.12.0 — dashboard REST smoke test`.
+1. Create a release branch from current `origin/main`, e.g. `git switch -c release/VERSION origin/main`.
+2. Set **`Version:`** in the main plugin PHP file (e.g. `reactwoo-geocore.php`, `reactwoo-geo-ai.php`) to the new semver (project style often uses **four segments**, e.g. `0.1.12.0`).
+3. Match the same value in any **`define( 'RWGC_VERSION', ... )`** (or `RWGA_VERSION` / `RWGO_VERSION` / `RWGCM_VERSION`) if present.
+4. Update **`readme.txt`** **`Stable tag:`** and add a **Changelog** entry for the release.
+5. Commit with a clear message, e.g. `Release 0.1.12.0 — dashboard REST smoke test`, push the **branch** (`git push -u origin release/VERSION`), and open a pull request to `main`.
+6. Wait for **Geo Core tests** on the pull request (it runs on pull requests to `main`).
 
-## 2. Tag and push
+## 2. Merge the pull request, then tag the merged commit
 
-From the plugin repo root:
+**Merge:** merge the pull request with a **merge commit** (the Geo Core norm), in the GitHub UI or with the API:
 
 ```bash
-git status
-git add -A
-git commit -m "Release VERSION — short summary"
-git tag -a "vVERSION" -m "Release VERSION"
-git push origin main "vVERSION"
+gh pr merge PR_NUMBER --merge
+```
+
+**Never** `git push origin main`. The ruleset rejects it (GH013).
+
+**Tag:** after the merge, tag the merged commit on `main` and push only the tag:
+
+```bash
+git fetch origin
+git tag -a "vVERSION" -m "ReactWoo Geo Core vVERSION" origin/main
+git push origin "vVERSION"
 git ls-remote --tags origin "vVERSION"
 ```
 
 Replace `VERSION` with the exact version string (e.g. `1.8.20`). The annotated tag `v1.8.20` should match the plugin header so support and CI can correlate git ↔ installed zip.
 
-**A release is incomplete until the tag appears on GitHub** (`git ls-remote`). Local commit + tag alone do not publish to R2.
+**The tag must point at the merged commit on `main`.** Check before and after the push:
+
+```bash
+git rev-parse origin/main "vVERSION^{commit}"   # both lines must show the same SHA
+```
+
+**A release is incomplete until the tag appears on GitHub** (`git ls-remote`). A local tag alone does not publish to R2.
+
+**No agent pushes to main or creates/pushes a release tag without Paul's explicit approval.**
 
 ### Avoid slow or flaky releases (agents + Windows)
 
-**Do not** chain everything in one line (`commit && tag && archive && push main && push tag`). On Windows Git Bash, `git tag -a` and the **second** `git push` have been observed to **segfault** (exit `139`) or fail with fork errors; agents then retry and the terminal appears to hang.
+**Do not** chain everything in one line (`commit && push && merge && tag && push tag`). On Windows Git Bash, `git tag -a` and a **second** `git push` have been observed to **segfault** (exit `139`) or fail with fork errors; agents then retry and the terminal appears to hang.
 
-**Do not** run two separate pushes (`git push origin main` then `git push origin vVERSION`) unless the combined push failed. One combined push updates `main` and publishes the tag.
+**Do not** combine `main` and the tag in one push (`git push origin main "vVERSION"`). The `main` part is rejected by the ruleset, and the whole push can fail.
 
-- **Push tag `v*`** → triggers **Publish ReactWoo Geo Core Update** (R2 + API) — this is the release that matters.
-- **Geo Core tests** runs on **pull requests** to `main` only (not on tag pushes). Cursor Cloud WIP PRs on `cursor/*` branches are skipped in CI; agents should **not** push those branches — ship tagged releases on `main` only (see `.cursor/rules/cursor-git-tagged-releases-only.mdc`).
+- **Push tag `v*`** → triggers **Publish ReactWoo Geo Core Update** (R2 + API) and the WordPress.org tag deploy — this is the release that matters.
+- **Geo Core tests** runs on **pull requests** to `main` only (not on tag pushes). That is why the version bump goes through a pull request. Cursor Cloud WIP PRs on `cursor/*` branches are skipped in CI.
 
 **Recommended agent sequence (Geo Core):**
 
 ```bash
-# 1) Commit (separate command; use -c core.hooksPath=/dev/null only if hooks hang)
+# 1) Commit the version bump on the release branch (separate command; use -c core.hooksPath=/dev/null only if hooks hang)
 git add … && git commit -m "…"
 
-# 2) Tag alone (separate command on Windows)
-git tag -a "vVERSION" -m "ReactWoo Geo Core vVERSION"
+# 2) Push the release branch and open the pull request
+git push -u origin release/VERSION
+gh pr create --base main --head release/VERSION --title "Release VERSION: …"
 
-# 3) One push for branch + tag (not two pushes)
-git push origin main "vVERSION"
+# 3) After approval: merge with a merge commit
+gh pr merge PR_NUMBER --merge
+
+# 4) Tag the merged commit on main (separate command on Windows)
+git fetch origin
+git tag -a "vVERSION" -m "ReactWoo Geo Core vVERSION" origin/main
+
+# 5) Push only the tag
+git push origin "vVERSION"
 ```
 
 **Local zip:** Optional. This repo’s **`publish-update.yml`** builds the distribution zip on **tag push** (`python scripts/package_zip.py`). Skip local `git archive` during agent releases unless you need a file before CI finishes.
 
-**CI:** Tests run on **pull requests** to `main`, not on every push to `main`, so release pushes do not spawn a redundant (and sometimes failing) test run before the tag publish workflow.
+**CI:** Tests run on **pull requests** to `main`, not on every push to `main`, so the tag push does not spawn a redundant test run before the tag publish workflow.
 
 ## 2b. R2 + updates API publish (Geo suite — all product repos)
 

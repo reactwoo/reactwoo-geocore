@@ -1,17 +1,28 @@
 # Git push on Windows (agents + Local Sites)
 
-## Default (releases)
+## Default (releases): PR, then tag
 
-Remotes are already SSH (`git@github.com:…`). Use normal git — **push is required** for R2 publish:
+Remotes are already SSH (`git@github.com:…`). Geo Core `main` is protected by repository ruleset **29187372**, so a direct push to `main` is rejected (`GH013: Repository rule violations found … Changes must be made through a pull request.`). Releases go through a pull request, and only the tag is pushed:
 
 ```bash
+# 1) Version bump on a release branch, pushed as a branch (not main)
 git commit -m "…"
-git tag -a "vVERSION" -m "Release VERSION"
-git push origin main "vVERSION"
+git push -u origin release/VERSION
+gh pr create --base main --head release/VERSION --title "Release VERSION: …"
+
+# 2) Merge the pull request with a merge commit
+gh pr merge PR_NUMBER --merge
+
+# 3) Tag the merged commit on main, and push only the tag
+git fetch origin
+git tag -a "vVERSION" -m "Release VERSION" origin/main
+git push origin "vVERSION"
 git ls-remote --tags origin "vVERSION"
 ```
 
-A local tag without push does **not** run `publish-update.yml`.
+**Never** `git push origin main`. The tag must point at the merged commit on `main` (`git rev-parse origin/main "vVERSION^{commit}"` shows the same SHA twice). A local tag without push does **not** run `publish-update.yml`.
+
+**No agent pushes to main or creates/pushes a release tag without Paul's explicit approval.**
 
 ## Fallback: diagnostic script
 
@@ -27,7 +38,7 @@ Preflight only: `python scripts/git_push.py --diagnose-only`
 
 1. Detects **HTTPS** `origin` → optional convert to SSH (`--fix-https-remote`, **off** by default).
 2. Optional SSH test with `--diagnose-only` only.
-3. Pushes if branch is **ahead** and/or **`--ref` tag is missing on origin** (plain `git push`, no SSH env overrides).
+3. Without `--ref`: pushes the branch if it is **ahead**. With `--ref` (release mode): pushes only the `--ref` tag(s) that are missing on origin, and never the branch or `main` (plain `git push`, no SSH env overrides).
 4. Runs `git push` with **60s timeout** (classifies `GIT_HUNG` instead of hanging forever).
 5. On failure, prints **`=== GIT PUSH DIAGNOSTIC ===`** with `failure_class` and `recommended_fix`.
 
@@ -49,6 +60,7 @@ Preflight only: `python scripts/git_push.py --diagnose-only`
 | `GIT_SEGFAULT` | Windows Git Bash crash (139 / -1073741819) | Fresh shell; close extra terminals |
 | `FORK_EXHAUSTED` | `fork: Resource temporarily unavailable` | Sequential pushes; close hung agents |
 | `PUSH_REJECTED` | Non-fast-forward | `git fetch`, pull/rebase, then push |
+| `PUSH_REJECTED` | `GH013` repository rule violation (direct push to protected `main`) | Do not retry. Open or merge a pull request; push only the `v*` tag after the merge |
 
 ## SSH remotes
 

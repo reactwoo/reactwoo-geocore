@@ -1,5 +1,5 @@
 ---
-description: Fast, reliable Geo Core git release (commit, tag, single push)
+description: Fast, reliable Geo Core git release (bump PR, merge commit, tag only)
 globs:
   - "**/*"
 ---
@@ -8,29 +8,36 @@ globs:
 
 When shipping **reactwoo-geocore**, follow `docs/releases-and-git-tags.md` §2.
 
-## Required pattern (all three — push is mandatory)
+**Geo Core `main` is protected by repository ruleset 29187372.** Direct pushes to `main` are rejected (`GH013: Repository rule violations found … Changes must be made through a pull request.`). Never `git push origin main`.
 
-1. `git commit` — standalone command.
-2. `git tag -a "vVERSION" -m "…"` — **standalone** command (never chained with push on Windows).
-3. `git push origin main "vVERSION"` — **one** push (branch + tag). **Without this step, `publish-update.yml` does not run and R2 is not updated.**
+**No agent pushes to main or creates/pushes a release tag without Paul's explicit approval.**
 
-4. Verify: `git ls-remote --tags origin "vVERSION"` must return a line. If missing, the release failed — fix and push again.
+## Required pattern (PR, then tag)
 
-```bash
-git push origin main "vVERSION"
-```
+1. **Version bump pull request.** Commit the version bump on a release branch (standalone command), push that branch, and open a pull request to `main`. Wait for **Geo Core tests** on the pull request.
+2. **Merge with a merge commit** (after approval): `gh pr merge PR_NUMBER --merge`, or the GitHub UI / API.
+3. **Tag the merged commit on `main`** (standalone command, never chained with push on Windows):
+   ```bash
+   git fetch origin
+   git tag -a "vVERSION" -m "ReactWoo Geo Core vVERSION" origin/main
+   ```
+4. **Push only the tag.** Without this step, `publish-update.yml` does not run and R2 is not updated.
+   ```bash
+   git push origin "vVERSION"
+   ```
+5. Verify: `git ls-remote --tags origin "vVERSION"` must return a line, and the tag must point at the merged commit on `main`: `git rev-parse origin/main "vVERSION^{commit}"` shows the same SHA twice.
 
 Use plain git push (see `.cursor/rules/git-push-windows.mdc`). Do **not** wrap with `GIT_SSH_COMMAND` unless push failed and you are diagnosing SSH.
 
 ## Do not
 
-- Mark a release complete after commit/tag only.
-- Push `main` or any branch without the matching `vVERSION` tag in the same push.
-- Push `cursor/*` or other feature branches; open PRs from Cursor unless the user explicitly asks.
-- Chain `commit && tag && archive && push && push` in one line.
-- Run two pushes to origin unless the combined push failed and you are retrying only the missing ref.
+- Push `main`, directly or together with a tag (`git push origin main "vVERSION"`). The ruleset rejects it.
+- Tag a commit that is not the merged commit on `main`.
+- Mark a release complete after commit/merge/local tag only.
+- Push `cursor/*` WIP branches to `origin`.
+- Chain `commit && push && merge && tag && push` in one line.
 - Run local `git archive` before tag push unless the user needs a zip before CI (tag push runs `publish-update.yml`).
 
-## If push/tag fails with exit 139 or fork errors
+## If the tag push fails with exit 139 or fork errors
 
-Retry **only** the failed step in a new shell command (e.g. tag alone, then `git push origin main "vVERSION"`). Fallback: `python scripts/git_push.py --ref vVERSION`.
+Retry **only** the failed step in a new shell command (e.g. tag alone, then `git push origin "vVERSION"`). Fallback: `python scripts/git_push.py --ref vVERSION` (release mode pushes only the tag).
