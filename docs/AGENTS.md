@@ -17,9 +17,9 @@
 | `docs/contracts/` | WP1 platform value objects / JSON schema (`reactwoo_schema_version = 1`) |
 | `.cursor/rules/reactwoo-platform.mdc` | Always-on platform engineering rule (all product repos) |
 | `docs/geo-core-cursor-master-plan.md` | Geo Core phase history / suite backlog (phases 1–7); new cross-plugin work follows `docs/architecture/` |
-| `docs/releases-and-git-tags.md` | Version bumps, **git annotated tags**, **single push** (`main` + tag), staging/R2; avoid duplicate CI / Windows git hangs |
-| `.cursor/rules/release.mdc` | Agent release commands for this repo (commit → tag → one push) |
-| `.cursor/rules/cursor-git-tagged-releases-only.mdc` | **Do not** push `cursor/*` branches or PRs from Cursor — tagged `main` releases only |
+| `docs/releases-and-git-tags.md` | **PR-then-tag** releases: version bump pull request → merge commit → **push only the `v*` tag** on the merged `main` commit; staging/R2; avoid duplicate CI / Windows git hangs |
+| `.cursor/rules/release.mdc` | Agent release commands for this repo (bump PR → merge commit → tag the merged commit → push only the tag) |
+| `.cursor/rules/cursor-git-tagged-releases-only.mdc` | Changes reach `main` **only through pull requests**; releases are tagged on the merged `main` commit. **Do not** push `cursor/*` WIP branches |
 | `docs/phases/phase-1.md` | Phase 1 (core refactor) — done |
 | `docs/phases/phase-2.md` | Phase 2 (multi-country scaffolding) — done |
 | `docs/phases/phase-3.md` | Phase 3 (free UX) — complete |
@@ -32,6 +32,8 @@
 | `docs/TARGETING-RULES-PLAN.md` | Portable JSON visibility rules (Elementor, blocks, library) |
 | `docs/ai-handoff-workflow.md` | **ChatGPT ↔ Cursor file bridge** (`ai-handoff/`, no API) |
 | `ai-handoff/` | Task packets: `current-task.md`, `cursor-output.md`, `test-output.md`, `known-issues.md` |
+
+**Releases (188a):** Geo Core `main` is protected by repository ruleset **29187372**. Direct pushes to `main` are rejected (GH013), so every change, including version bumps, goes through a pull request that is merged with a merge commit. The release tag `vVERSION` is then created on the merged `main` commit and pushed on its own (`git push origin "vVERSION"`). Never `git push origin main`. **No agent pushes to main or creates/pushes a release tag without Paul's explicit approval.**
 
 **Master plan execution:** Geo Core phases **1–7** are **complete for engine/contracts** (see **§16**). **§17** records shipped satellite depth; **§18** is the rolling backlog. REST **`GET …/v1/capabilities`** includes **`satellites`** (`geo_ai`, `geo_optimise`, `geo_commerce`: `ready`, `version`) and **`integration.satellite_actions`** / **`satellite_filters`** (hook names for discovery).
 

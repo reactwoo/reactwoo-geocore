@@ -1,22 +1,25 @@
 ---
-description: Cursor agents ship GitHub changes only as tagged releases on main
+description: Cursor agents ship GitHub changes through pull requests; releases are tagged on the merged main commit
 alwaysApply: true
 ---
 
-# Cursor → GitHub: tagged releases only
+# Cursor → GitHub: pull requests, then release tags
 
-Failed **Geo Core tests** on `cursor/*` PRs come from **Cursor Cloud** pushing WIP branches. Product releases use **annotated tags on `main`** (`publish-update.yml`).
+**Geo Core `main` is protected by repository ruleset 29187372.** Direct pushes to `main` are rejected (`GH013: Repository rule violations found … Changes must be made through a pull request.`). Changes reach `main` only through pull requests. Product releases use **annotated tags on the merged `main` commit** (`publish-update.yml`).
+
+**No agent pushes to main or creates/pushes a release tag without Paul's explicit approval.**
 
 ## Allowed
 
 1. Local edits and **local commit** (when the user asks).
-2. **Release push** only: version bump → `git tag -a vVERSION` → `git push origin main "vVERSION"` → verify tag on origin.
+2. **Pull requests:** push a feature or release branch and open a pull request to `main`. Pull requests are now required for every change to `main`.
+3. **Release:** version bump pull request → merge with a merge commit → `git fetch origin` → `git tag -a vVERSION … origin/main` → `git push origin "vVERSION"` → verify the tag on origin points at the merged `main` commit.
 
-## Forbidden (unless user explicitly asks)
+## Forbidden
 
-- `git push` without a `v*` tag in the same command.
-- Pushing `cursor/*` or any feature branch to `origin`.
-- `gh pr create` / Cursor Cloud auto-PR for incomplete work.
+- `git push origin main`, or any push that includes `main` (for example `git push origin main "vVERSION"`).
+- Pushing `cursor/*` WIP branches to `origin`.
+- Cursor Cloud auto-PR for incomplete work.
 
 ## If the user says “commit” but not “release” / “tag” / “push”
 
@@ -24,4 +27,4 @@ Commit locally only. Do not push.
 
 ## If the user says “tag” or “release”
 
-Run the full sequence in `.cursor/rules/release.mdc`.
+Run the PR-then-tag sequence in `.cursor/rules/release.mdc`, only with Paul's explicit approval.

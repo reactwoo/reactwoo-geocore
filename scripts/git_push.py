@@ -4,9 +4,16 @@ Automated git push with preflight checks and structured failure diagnostics.
 
 Usage (from repo root):
   python scripts/git_push.py
-  python scripts/git_push.py --ref v1.2.3          # release: main + tag
+  python scripts/git_push.py --ref v1.2.3          # release: tag only (never main)
   python scripts/git_push.py --diagnose-only
   python scripts/git_push.py --repo /path/to/repo
+
+Release mode (--ref): pushes only the given tag(s), never the branch or main.
+Geo Core main is protected (ruleset 29187372); changes reach it through a pull
+request. The tag must point at the merged commit on main.
+
+No agent pushes to main or creates/pushes a release tag without Paul's explicit
+approval.
 
 Exit codes:
   0  push OK (or nothing to push)
@@ -92,7 +99,8 @@ def tag_on_remote(root: Path, tag: str) -> bool:
 def refs_need_push(root: Path, branch: str, extra_refs: list[str]) -> tuple[bool, list[str]]:
     missing: list[str] = []
     status = git_status_short(root)
-    if ahead_count(status) > 0:
+    # Release mode (--ref): push only the tag(s), never the branch or main.
+    if not extra_refs and ahead_count(status) > 0:
         missing.append(branch)
     for ref in extra_refs:
         if not tag_on_remote(root, ref):
@@ -295,7 +303,10 @@ def main() -> int:
         print(f"OK: {repo_name(root)} — branch and tag(s) already on origin ({status})")
         return 0
 
-    push_cmd = ["git", "push", "origin", args.branch, *args.ref]
+    if args.ref:
+        push_cmd = ["git", "push", "origin", *args.ref]
+    else:
+        push_cmd = ["git", "push", "origin", args.branch]
     try:
         proc = run(push_cmd, cwd=root, timeout=PUSH_TIMEOUT_SEC, env=ssh_env())
     except subprocess.TimeoutExpired:
@@ -316,7 +327,7 @@ def main() -> int:
     if proc.returncode == 0:
         fetch = run(["git", "fetch", "origin"], cwd=root, env=ssh_env())
         final_status = git_status_short(root)
-        print(f"OK: pushed {repo_name(root)} ({args.branch})")
+        print(f"OK: pushed {repo_name(root)} ({' '.join(args.ref) if args.ref else args.branch})")
         print(final_status)
         if fetch.stderr:
             print(fetch.stderr.strip())
