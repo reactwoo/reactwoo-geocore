@@ -1,5 +1,5 @@
 ---
-description: Plain git push for releases; diagnostic script only on failure
+description: Plain git push for releases (PR, then tag only); diagnostic script only on failure
 alwaysApply: true
 ---
 
@@ -7,24 +7,40 @@ alwaysApply: true
 
 **Default:** use normal `git push` — no `GIT_SSH_COMMAND`. R2 publish only runs after the **tag is on GitHub**.
 
+**Geo Core `main` is protected by repository ruleset 29187372.** Direct pushes to `main` are rejected (`GH013: Repository rule violations found … Changes must be made through a pull request.`). Never `git push origin main`.
+
+**No agent pushes to main or creates/pushes a release tag without Paul's explicit approval.**
+
+Releases use the PR-then-tag flow (see `.cursor/rules/release.mdc`):
+
 ```bash
-git push origin main "vVERSION"
+# 1) Version bump on a release branch; push the branch and open a PR to main
+git push -u origin release/VERSION
+gh pr create --base main --head release/VERSION --title "Release VERSION: …"
+
+# 2) Merge the PR with a merge commit
+gh pr merge PR_NUMBER --merge
+
+# 3) Tag the merged commit on main, then push only the tag
+git fetch origin
+git tag -a "vVERSION" -m "Release VERSION" origin/main
+git push origin "vVERSION"
 ```
 
-Run **commit**, **tag**, and **push** as **separate** commands (do not chain with `&&` on Windows). A release is **not done** until `git ls-remote --tags origin "vVERSION"` shows the tag.
+Run **commit**, **tag**, and **push** as **separate** commands (do not chain with `&&` on Windows). A release is **not done** until `git ls-remote --tags origin "vVERSION"` shows the tag, and the tag must point at the merged commit on `main` (`git rev-parse origin/main "vVERSION^{commit}"` shows the same SHA twice).
 
 ## If plain push fails or hangs
 
 1. Stop the hung command; open a fresh shell.
-2. Run `python scripts/git_push.py --ref vVERSION` for a timed push + diagnostic.
+2. Run `python scripts/git_push.py --ref vVERSION` for a timed push + diagnostic. Release mode pushes only the tag, never `main`.
 3. Apply **`recommended_fix`** from the diagnostic output, then retry **one** step.
 
 ## Never
 
-- Push `main` or any branch **without** the release tag in the same `git push origin main "vVERSION"` command.
-- Push feature branches or `cursor/*` branches to `origin`.
-- Open PRs or use Cursor Cloud auto-PR for WIP — ship tagged releases on `main` only (unless the user explicitly requests a PR).
-- Stop after commit/tag without pushing (CI will not publish).
+- Push `main`, directly or together with a tag. The ruleset rejects it (GH013).
+- Push `cursor/*` WIP branches to `origin`.
+- Use Cursor Cloud auto-PR for WIP. Pull requests are required for every change to `main`, including version bumps.
+- Stop after commit/merge/local tag without pushing the tag (CI will not publish).
 - Set `GIT_SSH_COMMAND` unless diagnosing SSH auth (origin is already SSH).
 - Background a push and declare the release complete.
 - Push multiple repos in parallel shell loops.
