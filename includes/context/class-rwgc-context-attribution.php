@@ -22,12 +22,117 @@ class RWGC_Context_Attribution {
 	private static $resolved = null;
 
 	/**
+	 * Per-request memo of the classification and the cookie work. Built once, at
+	 * `template_redirect` on a normal front-end page view, or on the first
+	 * {@see resolve()} call otherwise. Later callers reuse it and never try to send
+	 * headers again.
+	 *
+	 * @var array<string, mixed>|null
+	 */
+	private static $state = null;
+
+	/**
+	 * Cookies this request actually queued, name => value. Lets callers and tests see
+	 * what was sent without reading response headers.
+	 *
+	 * @var array<string, string>
+	 */
+	private static $sent = array();
+
+	/**
+	 * Cookies this request queued (name => value). A cookie skipped because the response
+	 * had already started is not listed.
+	 *
+	 * @return array<string, string>
+	 */
+	public static function sent_cookies() {
+		return self::$sent;
+	}
+
+	/**
+	 * Front-end hook: classify the visit and write the attribution cookies before
+	 * the template prints.
+	 *
+	 * @return void
+	 */
+	public static function init() {
+		if ( function_exists( 'add_action' ) ) {
+			// Before header.php. A widget that resolves visitor context while the body renders
+			// (for example the Weather Strip) would otherwise call setcookie() after the theme
+			// has sent its headers, which PHP reports as "headers already sent".
+			add_action( 'template_redirect', array( __CLASS__, 'persist_early' ), 0 );
+		}
+	}
+
+	/**
+	 * Classify this visit and send the attribution cookies while headers are still open.
+	 *
+	 * Runs only for a normal front-end page view: not admin, AJAX, REST, cron, WP-CLI,
+	 * feeds, robots.txt, embeds, or a non-GET/HEAD request. Those either have no template
+	 * output to protect or do not need the page-view cookies. The result is memoised, so a
+	 * consumer that calls {@see resolve()} later in the render reuses it and writes nothing.
+	 *
+	 * @return void
+	 */
+	public static function persist_early() {
+		if ( ! self::is_page_view_request() ) {
+			return;
+		}
+		/**
+		 * Whether the attribution cookies are written at `template_redirect`.
+		 *
+		 * Return false to write them only when something first asks for the attribution
+		 * context (the lazy behaviour). Late writes are skipped quietly when headers
+		 * have already been sent, so the cookies are then not set for that page view.
+		 * `rwgc_context_attribution_should_persist` still decides whether any cookie is written.
+		 *
+		 * @param bool $early Default true.
+		 */
+		if ( ! (bool) apply_filters( 'rwgc_context_attribution_persist_early', true ) ) {
+			return;
+		}
+		self::state();
+	}
+
+	/**
+	 * A front-end page view where the template is still to come.
+	 *
+	 * @return bool
+	 */
+	private static function is_page_view_request() {
+		if ( function_exists( 'is_admin' ) && is_admin() ) {
+			return false;
+		}
+		if ( function_exists( 'wp_doing_ajax' ) && wp_doing_ajax() ) {
+			return false;
+		}
+		if ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) {
+			return false;
+		}
+		if ( defined( 'REST_REQUEST' ) && REST_REQUEST ) {
+			return false;
+		}
+		if ( defined( 'WP_CLI' ) && WP_CLI ) {
+			return false;
+		}
+		foreach ( array( 'is_feed', 'is_robots', 'is_embed', 'is_trackback' ) as $check ) {
+			if ( function_exists( $check ) && call_user_func( $check ) ) {
+				return false;
+			}
+		}
+		$method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( (string) $_SERVER['REQUEST_METHOD'] ) : 'GET'; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Compared against fixed verbs.
+		return 'GET' === $method || 'HEAD' === $method;
+	}
+
+	/**
 	 * Reset per-request memo (tests).
 	 *
 	 * @return void
 	 */
 	public static function reset() {
 		self::$resolved = null;
+		self::$state    = null;
+		self::$sent     = array();
 	}
 
 	/**
@@ -40,30 +145,10 @@ class RWGC_Context_Attribution {
 			return self::$resolved;
 		}
 
-		$prior_first_touch = self::read_cookie_snapshot( 'rwgc_ft' );
-		$session_touch     = self::read_cookie_snapshot( 'rwgc_st' );
-		$request_touch     = self::read_touch_from_request();
-
-		$merged_touch = self::merge_touch( $session_touch, $request_touch );
-		$first_touch  = self::merge_touch( $prior_first_touch, $request_touch );
-
-		/**
-		 * Whether attribution / returning-visitor cookies may be written for this request.
-		 *
-		 * @param bool $should_persist Default true.
-		 */
-		$should_persist = (bool) apply_filters( 'rwgc_context_attribution_should_persist', true );
-
-		if ( $should_persist && self::has_attribution_data( $request_touch ) ) {
-			self::write_cookie_snapshot( 'rwgc_ft', $first_touch );
-			self::write_cookie_snapshot( 'rwgc_st', $merged_touch );
-		}
-
-		$returning = self::is_returning_visitor( $prior_first_touch );
-		if ( $should_persist ) {
-			self::persist_visit_class( $returning );
-			self::persist_returning_cookie();
-		}
+		$state        = self::state();
+		$merged_touch = $state['merged_touch'];
+		$first_touch  = $state['first_touch'];
+		$returning    = $state['returning'];
 
 		$audiences = apply_filters( 'rwgc_analytics_audiences', array(), array() );
 		$audiences = is_array( $audiences ) ? array_values( array_filter( array_map( 'sanitize_key', $audiences ) ) ) : array();
@@ -93,6 +178,49 @@ class RWGC_Context_Attribution {
 		$out = apply_filters( 'rwgc_context_attribution', $out );
 		self::$resolved = is_array( $out ) ? $out : array();
 		return self::$resolved;
+	}
+
+	/**
+	 * Classify the visit and write the cookies, once per request.
+	 *
+	 * @return array{merged_touch: array<string, string>, first_touch: array<string, string>, returning: bool}
+	 */
+	private static function state() {
+		if ( is_array( self::$state ) ) {
+			return self::$state;
+		}
+
+		$prior_first_touch = self::read_cookie_snapshot( 'rwgc_ft' );
+		$session_touch     = self::read_cookie_snapshot( 'rwgc_st' );
+		$request_touch     = self::read_touch_from_request();
+
+		$merged_touch = self::merge_touch( $session_touch, $request_touch );
+		$first_touch  = self::merge_touch( $prior_first_touch, $request_touch );
+
+		/**
+		 * Whether attribution / returning-visitor cookies may be written for this request.
+		 *
+		 * @param bool $should_persist Default true.
+		 */
+		$should_persist = (bool) apply_filters( 'rwgc_context_attribution_should_persist', true );
+
+		if ( $should_persist && self::has_attribution_data( $request_touch ) ) {
+			self::write_cookie_snapshot( 'rwgc_ft', $first_touch );
+			self::write_cookie_snapshot( 'rwgc_st', $merged_touch );
+		}
+
+		$returning = self::is_returning_visitor( $prior_first_touch );
+		if ( $should_persist ) {
+			self::persist_visit_class( $returning );
+			self::persist_returning_cookie();
+		}
+
+		self::$state = array(
+			'merged_touch' => $merged_touch,
+			'first_touch'  => $first_touch,
+			'returning'    => $returning,
+		);
+		return self::$state;
 	}
 
 	/**
@@ -194,6 +322,7 @@ class RWGC_Context_Attribution {
 		}
 		if ( function_exists( 'setcookie' ) ) {
 			setcookie( $name, $value, $expire, $path, $domain, $secure, true );
+			self::$sent[ $name ] = $value;
 		}
 	}
 

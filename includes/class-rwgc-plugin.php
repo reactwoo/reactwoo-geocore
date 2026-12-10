@@ -228,6 +228,7 @@ class RWGC_Plugin {
 		RWGC_Cache::init();
 		RWGC_AI_Referral_Cache::init();
 		RWGC_AI_Referral::init();
+		RWGC_Context_Attribution::init();
 		RWGC_MaxMind::init();
 		RWGC_GeoIP::init();
 		RWGC_Platform_Client::init();

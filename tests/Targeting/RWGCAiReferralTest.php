@@ -455,6 +455,56 @@ final class RWGCAiReferralTest extends TestCase {
 		$this->assertFalse( RWGC_Rule_Evaluator::matches( $set, $this->snapshot( '' ) ) );
 	}
 
+	public function test_opt_in_cookie_is_written_before_the_template_on_a_landing(): void {
+		$this->opt_in();
+		$_SERVER['HTTP_REFERER'] = 'https://claude.ai/chat/1';
+		$this->assertSame( array(), $this->cookie_writes, 'the body has not rendered, so nothing has called assistant() yet' );
+		RWGC_AI_Referral::prepare_frontend_response();
+		$this->assertCount( 1, $this->cookie_writes );
+		$this->assertSame( 'rwgc_air', $this->cookie_writes[0]['name'] );
+		$this->assertSame( 'claude', $this->cookie_writes[0]['value'] );
+		$this->assertSame( 0, $this->cookie_writes[0]['expires'] );
+	}
+
+	public function test_early_cookie_respects_opt_in_fragment_mode_gpc_and_a_missing_signal(): void {
+		$_SERVER['HTTP_REFERER'] = 'https://claude.ai/';
+		RWGC_AI_Referral::prepare_frontend_response();
+		$this->assertSame( array(), $this->cookie_writes, 'off by default' );
+
+		$this->opt_in();
+		$GLOBALS['rwgc_test_filters']['rwgc_ai_referral_cache_mode'] = static function () {
+			return 'fragment';
+		};
+		RWGC_AI_Referral::prepare_frontend_response();
+		$this->assertSame( array(), $this->cookie_writes, 'fragment mode keeps the page cacheable; the script writes the cookie' );
+		unset( $GLOBALS['rwgc_test_filters']['rwgc_ai_referral_cache_mode'] );
+
+		$_SERVER['HTTP_SEC_GPC'] = '1';
+		RWGC_AI_Referral::prepare_frontend_response();
+		$this->assertSame( array(), $this->cookie_writes, 'Global Privacy Control' );
+		unset( $_SERVER['HTTP_SEC_GPC'] );
+
+		$_SERVER['HTTP_REFERER'] = '';
+		RWGC_AI_Referral::prepare_frontend_response();
+		$this->assertSame( array(), $this->cookie_writes, 'a later page view has no signal of its own' );
+	}
+
+	public function test_early_cookie_is_not_sent_again_when_the_browser_already_has_it(): void {
+		$this->opt_in();
+		$_SERVER['HTTP_REFERER'] = 'https://chatgpt.com/c/1';
+		$_COOKIE['rwgc_air']     = 'chatgpt';
+		RWGC_AI_Referral::prepare_frontend_response();
+		$this->assertSame( array(), $this->cookie_writes );
+	}
+
+	public function test_prepare_frontend_response_runs_before_the_template(): void {
+		$src = (string) file_get_contents( dirname( __DIR__, 2 ) . '/includes/targeting/class-rwgc-ai-referral.php' );
+		$this->assertMatchesRegularExpression(
+			"/add_action\\(\\s*'template_redirect'\\s*,\\s*array\\(\\s*__CLASS__\\s*,\\s*'prepare_frontend_response'\\s*\\)\\s*,\\s*0\\s*\\)/",
+			$src
+		);
+	}
+
 	public function test_core_vocabulary_unchanged_for_other_condition_types(): void {
 		$resolvers = RWGC_Rule_Evaluator::get_condition_resolvers();
 		foreach ( array( 'device', 'utm_source', 'language', 'returning_visitor' ) as $pro_type ) {

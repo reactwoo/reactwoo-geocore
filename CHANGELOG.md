@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.35] - 2026-12-10
+
+### Fixed
+- The attribution cookies (`rwgc_rv`, `rwgc_returning`, `rwgc_ft`, `rwgc_st`) are now written on `template_redirect` (priority 0), before the theme prints, on normal front-end page views (GET or HEAD; not admin, AJAX, REST, cron, WP-CLI, feeds, robots.txt, or embeds). A first visit still gets `rwgc_rv=n` and `rwgc_returning`, and a returning visit keeps its first-seen `rwgc_returning` value, even when a widget asks for the attribution context late while the page body renders. A later call in the same request reuses that result and sends nothing. The new filter `rwgc_context_attribution_persist_early` (default true) turns the early write off; `rwgc_context_attribution_should_persist` still stops every write. The 1.9.34 `headers_sent()` guard is unchanged.
+- The opt-in AI referral session cookie (`rwgc_air`) is set on `template_redirect`, before a classic theme, Elementor, Divi, or Bricks prints the header. Writing it while a visibility rule rendered in the body ran after headers were sent, so the browser never stored the assistant and the next page in the visit did not match. The response that sends the cookie is `private, no-store`. Fragment mode is unchanged. (From PR #129.)
+
 ## [1.9.34] - 2026-12-10
 
 ### Fixed
