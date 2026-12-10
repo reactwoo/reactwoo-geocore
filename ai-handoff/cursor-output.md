@@ -3,6 +3,26 @@
 ## Status
 done
 
+Geo Core 1.9.34 skips `setcookie()` for `rwgc_rv`, `rwgc_returning`, and attribution snapshots once headers are sent. The Weather Strip page on the clean site no longer prints the warning.
+
+## Files changed
+- `includes/context/class-rwgc-context-attribution.php` — `send_cookie()` returns when `headers_sent()` is true.
+- Version, readme, and changelog bumped to 1.9.34.
+- `tests/Engine/RWGC_ContextAttributionTest.php` — resolve after output still records the visit class.
+
+## Not changed
+- Geo Commerce widgets. Cookie values for the current request are still stored in `$_COOKIE`.
+
+## Commands
+- Standalone PHP check: first visit sets `rwgc_rv` to `n`; after output, resolve does not emit “headers already sent”.
+- Clean site `GET /widget-coverage/`: warning absent, “Weather unavailable” and the progress bar still present.
+
+## Remaining errors
+- None from this check.
+
+## Status
+done
+
 Gutenberg save no longer strips backslashes from a page that contains an A/B block or an experience slot. Not tagged.
 
 ## Files changed

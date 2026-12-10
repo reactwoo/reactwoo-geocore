@@ -174,6 +174,30 @@ class RWGC_Context_Attribution {
 	}
 
 	/**
+	 * Write a cookie only while response headers are still open.
+	 *
+	 * Widgets can resolve attribution after WordPress has printed styles.
+	 * setcookie() then warns and the cookie is not stored. The request still
+	 * updates $_COOKIE where the caller does that.
+	 *
+	 * @param string $name   Cookie name.
+	 * @param string $value  Cookie value.
+	 * @param int    $expire Unix expiry.
+	 * @param string $path   Cookie path.
+	 * @param string $domain Cookie domain.
+	 * @param bool   $secure Secure flag.
+	 * @return void
+	 */
+	private static function send_cookie( $name, $value, $expire, $path, $domain, $secure ) {
+		if ( function_exists( 'headers_sent' ) && headers_sent() ) {
+			return;
+		}
+		if ( function_exists( 'setcookie' ) ) {
+			setcookie( $name, $value, $expire, $path, $domain, $secure, true );
+		}
+	}
+
+	/**
 	 * @param string               $cookie_key Cookie name.
 	 * @param array<string, mixed> $snapshot Snapshot.
 	 * @return void
@@ -201,8 +225,8 @@ class RWGC_Context_Attribution {
 		$expire       = time() + $ttl;
 		$cookie_path  = defined( 'COOKIEPATH' ) && COOKIEPATH ? COOKIEPATH : '/';
 		$cookie_domain = defined( 'COOKIE_DOMAIN' ) ? COOKIE_DOMAIN : '';
-		$secure       = function_exists( 'is_ssl' ) ? (bool) is_ssl() : false;
-		setcookie( $cookie_key, rawurlencode( $json ), $expire, $cookie_path, $cookie_domain, $secure, true );
+		$secure = function_exists( 'is_ssl' ) ? (bool) is_ssl() : false;
+		self::send_cookie( $cookie_key, rawurlencode( $json ), $expire, $cookie_path, $cookie_domain, $secure );
 		// PHP presents cookie values already decoded. Keep that shape for this request.
 		$_COOKIE[ $cookie_key ] = $json;
 	}
@@ -304,8 +328,8 @@ class RWGC_Context_Attribution {
 		$expire        = time() + max( 60, $ttl );
 		$cookie_path   = defined( 'COOKIEPATH' ) && COOKIEPATH ? COOKIEPATH : '/';
 		$cookie_domain = defined( 'COOKIE_DOMAIN' ) ? COOKIE_DOMAIN : '';
-		$secure        = function_exists( 'is_ssl' ) ? (bool) is_ssl() : false;
-		setcookie( 'rwgc_rv', $value, $expire, $cookie_path, $cookie_domain, $secure, true );
+		$secure = function_exists( 'is_ssl' ) ? (bool) is_ssl() : false;
+		self::send_cookie( 'rwgc_rv', $value, $expire, $cookie_path, $cookie_domain, $secure );
 		$_COOKIE['rwgc_rv'] = $value;
 	}
 
@@ -331,8 +355,8 @@ class RWGC_Context_Attribution {
 		$expire        = time() + max( 86400, $ttl );
 		$cookie_path   = defined( 'COOKIEPATH' ) && COOKIEPATH ? COOKIEPATH : '/';
 		$cookie_domain = defined( 'COOKIE_DOMAIN' ) ? COOKIE_DOMAIN : '';
-		$secure        = function_exists( 'is_ssl' ) ? (bool) is_ssl() : false;
-		setcookie( 'rwgc_returning', $value, $expire, $cookie_path, $cookie_domain, $secure, true );
+		$secure = function_exists( 'is_ssl' ) ? (bool) is_ssl() : false;
+		self::send_cookie( 'rwgc_returning', $value, $expire, $cookie_path, $cookie_domain, $secure );
 		// Do not populate $_COOKIE['rwgc_returning'] — session class cookie owns this visit.
 	}
 

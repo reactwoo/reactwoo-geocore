@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.34] - 2026-12-10
+
+### Fixed
+- Returning-visitor cookies (`rwgc_rv`, `rwgc_returning`) and attribution cookies are not sent with `setcookie()` after response headers have already been sent. Resolving attribution during a widget render, such as the Geo Commerce Weather Strip, no longer prints a “headers already sent” warning. The current request still records the visit class in `$_COOKIE`.
+
 ## [1.9.33] - 2026-12-09
 
 ### Fixed

@@ -4,7 +4,7 @@ Tags: geo, geolocation, country, location, block
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 1.9.33
+Stable tag: 1.9.34
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -177,6 +177,9 @@ Off by default. An administrator must enable “Share anonymous experience event
 == Changelog ==
 
 Recent releases are listed here. Older notes: https://github.com/reactwoo/reactwoo-geocore/blob/main/CHANGELOG.md and the history of this file on GitHub.
+
+= 1.9.34 =
+* Fixed: returning-visitor and attribution cookies are no longer written after the page has started output. A Weather Strip render no longer prints “headers already sent”.
 
 = 1.9.33 =
 * Fixed: in Elementor, the A/B Test picker in the Advanced tab could be missing on sections, columns, containers, and widgets, and Elementor showed a notice on each page load. The Test picker is shown again. Saved A/B test settings are unchanged.
@@ -392,6 +395,9 @@ Recent releases are listed here. Older notes: https://github.com/reactwoo/reactw
 * **Gate D:** Request-time Decision Runtime evaluates the cached Cloud manifest for Experience Slots. Portal `op`/`type` conditions alias to `operator`/`capability`. No Cloud HTTP on the visitor path.
 
 == Upgrade Notice ==
+
+= 1.9.34 =
+Returning-visitor and attribution cookies are skipped once the page has started output, so a late Weather Strip render no longer warns.
 
 = 1.9.33 =
 Fixes the Elementor A/B Test picker missing from the Advanced tab and the Elementor notice on each page load. Also clarifies the rwgc_air cookie disclosure for Server and Fragment cache modes.

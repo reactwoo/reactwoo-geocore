@@ -113,6 +113,16 @@ final class RWGC_ContextAttributionTest extends TestCase {
 		$this->assertSame( 'ignored_when_id_present', $payload['campaign'] );
 	}
 
+	public function test_resolve_after_output_does_not_warn(): void {
+		echo ' ';
+		$this->assertTrue( headers_sent() );
+
+		$payload = RWGC_Context_Attribution::resolve();
+
+		$this->assertFalse( $payload['returning_visitor'] );
+		$this->assertSame( 'n', $_COOKIE['rwgc_rv'] ?? '' );
+	}
+
 	public function test_resolve_uses_cookie_snapshot_when_request_missing(): void {
 		$_COOKIE['rwgc_ft'] = rawurlencode(
 			wp_json_encode(
