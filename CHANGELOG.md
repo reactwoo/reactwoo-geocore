@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- First-touch and session-touch cookies (`rwgc_ft`, `rwgc_st`) survive the next page view. The JSON was percent-encoded before `setcookie()`, which encodes it again, so the next request still saw `%7B%22…`. WordPress `sanitize_text_field()` removes those percent-encoded bytes before the JSON is decoded, and the campaign, click id, and the rest of the snapshot were dropped. The cookie value is now the JSON itself. A cookie already stored by 1.9.35 is still read.
+
 ## [1.9.35] - 2026-12-10
 
 ### Fixed

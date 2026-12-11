@@ -161,4 +161,54 @@ final class RWGC_ContextAttributionTest extends TestCase {
 		$this->assertSame( 'remarketing', $payload['campaign'] );
 		$this->assertSame( 'newsletter', $payload['first_touch']['source'] );
 	}
+
+	public function test_plain_json_touch_cookie_is_read_on_the_next_request(): void {
+		$_COOKIE['rwgc_ft'] = wp_json_encode(
+			array(
+				'source'      => 'newsletter',
+				'medium'      => 'email',
+				'campaign'    => 'spring sale',
+				'campaign_id' => '',
+				'content'     => '',
+				'term'        => '',
+				'gclid'       => 'abc123',
+				'fbclid'      => '',
+				'li_fat_id'   => '',
+				'msclkid'     => '',
+			)
+		);
+		$_COOKIE['rwgc_st'] = $_COOKIE['rwgc_ft'];
+
+		$payload = RWGC_Context_Attribution::resolve();
+
+		$this->assertSame( 'newsletter', $payload['source'] );
+		$this->assertSame( 'spring sale', $payload['campaign'] );
+		$this->assertSame( 'abc123', $payload['gclid'] );
+		$this->assertSame( 'newsletter', $payload['first_touch']['source'] );
+	}
+
+	public function test_percent_encoded_touch_cookie_from_1_9_35_is_still_read(): void {
+		$_COOKIE['rwgc_st'] = rawurlencode(
+			wp_json_encode(
+				array(
+					'source'      => 'newsletter',
+					'medium'      => 'email',
+					'campaign'    => 'spring sale',
+					'campaign_id' => '',
+					'content'     => '',
+					'term'        => '',
+					'gclid'       => '',
+					'fbclid'      => '',
+					'li_fat_id'   => '',
+					'msclkid'     => '',
+				)
+			)
+		);
+
+		$payload = RWGC_Context_Attribution::resolve();
+
+		$this->assertSame( 'newsletter', $payload['source'] );
+		$this->assertSame( 'spring sale', $payload['campaign'] );
+		$this->assertSame( 'email', $payload['medium'] );
+	}
 }
