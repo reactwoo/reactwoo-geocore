@@ -164,9 +164,10 @@ final class RWGC_Review_Usage {
 
 	private static function has_country( $value ): bool {
 		$values = is_array( $value ) ? $value : ( is_string( $value ) ? explode( ',', $value ) : array() );
+		$options = RWGC_Countries::get_options();
 		foreach ( $values as $country ) {
 			if ( is_string( $country ) && preg_match( '/^[A-Z]{2}$/D', strtoupper( trim( $country ) ) )
-				&& isset( RWGC_Countries::get_options()[ strtoupper( trim( $country ) ) ] ) ) {
+				&& isset( $options[ strtoupper( trim( $country ) ) ] ) ) {
 				return true;
 			}
 		}
@@ -232,7 +233,7 @@ final class RWGC_Review_Usage {
 				continue;
 			}
 			if ( $geo_ready && 'rwgc_if' === $match[2] ) {
-				// Simple country include/exclude only; advanced combinations
+				// Simple country/group include/exclude only; advanced combinations
 				// are intentionally left to a later evidence adapter.
 				if ( array_diff( array_keys( $attrs ), array( 'country', 'exclude', 'groups', 'groups_exclude' ) ) ) {
 					continue;
@@ -298,6 +299,7 @@ final class RWGC_Review_Usage {
 		}
 		return false;
 	}
+
 	/** Match only two saved, paired sibling elements to their own running test. */
 	public static function elementor_pair( array $nodes, int $post_id, int &$budget, callable $get_test ): bool {
 		$pairs = array();
