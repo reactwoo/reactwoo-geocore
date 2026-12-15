@@ -48,8 +48,8 @@ final class RWGC_Review_Store {
 			if ( $table !== $wpdb->options ) {
 				return false;
 			}
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- WordPress-owned table name; uncached CAS read.
-			$raw = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$table} WHERE option_name = %s", self::OPTION ) );
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- WordPress-owned table name; uncached CAS read.
+			$raw = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM %i WHERE option_name = %s", $table, self::OPTION ) );
 			return '' !== $wpdb->last_error ? false : $raw;
 		};
 		$exchange = static function ( $old, string $new ) use ( $wpdb, $table ): bool {
@@ -59,11 +59,11 @@ final class RWGC_Review_Store {
 			}
 			if ( null === $old ) {
 				// INSERT IGNORE never overwrites an existing row on a concurrent first visit.
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Atomic initialization.
-				$changed = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$table} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", self::OPTION, $new ) );
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic initialization.
+				$changed = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO %i (option_name, option_value, autoload) VALUES (%s, %s, 'no')", $table, self::OPTION, $new ) );
 			} else {
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Exact compare-and-swap, including case and whitespace.
-				$changed = $wpdb->query( $wpdb->prepare( "UPDATE {$table} SET option_value = %s WHERE option_name = %s AND BINARY option_value = BINARY %s", $new, self::OPTION, $old ) );
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Exact compare-and-swap, including case and whitespace.
+				$changed = $wpdb->query( $wpdb->prepare( "UPDATE %i SET option_value = %s WHERE option_name = %s AND BINARY option_value = BINARY %s", $table, $new, self::OPTION, $old ) );
 			}
 			if ( 1 !== $changed ) {
 				return false;
