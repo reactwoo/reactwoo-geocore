@@ -65,6 +65,7 @@ function rwgc_uninstall_ab_tests_for_site() {
 	}
 	delete_option( RWGC_AB_DB::OPTION );
 	delete_option( 'rwgc_review_state_v1' );
+	delete_option( 'rwgc_review_scan_offset_v1' );
 	delete_transient( 'rwgc_review_usage_scan_v1' );
 
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
