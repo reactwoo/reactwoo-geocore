@@ -1,0 +1,216 @@
+<?php
+/**
+ * Conservative, read-only evidence of real published Geo Core usage.
+ * No visitor observations, content rendering, or product analytics.
+ *
+ * @package ReactWooGeoCore
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+final class RWGC_Review_Usage {
+	const MAX_POSTS = 20;
+	const MAX_BYTES = 262144;
+	const MAX_NODES = 1000;
+	const MAX_DEPTH = 32;
+
+	/**
+	 * Bounded discovery on the administrator's dashboard. A negative result
+	 * is not proof of non-use; unsupported or older content is left alone.
+	 */
+	public static function discover(): bool {
+		$ids = get_posts(
+			array(
+				'post_type'              => array( 'post', 'page' ),
+				'post_status'            => 'publish',
+				'has_password'           => false,
+				'posts_per_page'         => self::MAX_POSTS,
+				'orderby'                => 'modified',
+				'order'                  => 'DESC',
+				'fields'                 => 'ids',
+				'no_found_rows'          => true,
+				'update_post_meta_cache' => false,
+				'update_post_term_cache' => false,
+			)
+		);
+		foreach ( $ids as $id ) {
+			$post = get_post( $id );
+			if ( self::qualifies( $post ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Only public, non-password-protected content; no drafts or templates. */
+	public static function qualifies( $post ): bool {
+		if ( ! $post instanceof WP_Post || ! in_array( $post->post_type, array( 'post', 'page' ), true )
+			|| 'publish' !== $post->post_status || '' !== $post->post_password
+			|| ! is_post_publicly_viewable( $post ) || strlen( $post->post_content ) > self::MAX_BYTES ) {
+			return false;
+		}
+
+		// Country-based evidence needs a usable database, unlike free A/B tests.
+		$geo_ready = class_exists( 'RWGC_MaxMind', false ) && RWGC_MaxMind::has_usable_database();
+		if ( $geo_ready && self::country_surface( RWGC_Surface_Settings::from_post_meta( $post->ID ) ) ) {
+			return true;
+		}
+		$budget = self::MAX_NODES;
+		if ( self::blocks( parse_blocks( $post->post_content ), (int) $post->ID, $geo_ready, $budget ) ) {
+			return true;
+		}
+
+		// Elementor data may remain after deactivation or switching editors.
+		// Only inspect actual Elementor-built documents while Elementor is loaded.
+		if ( $geo_ready && did_action( 'elementor/loaded' ) && 'builder' === get_post_meta( $post->ID, '_elementor_edit_mode', true ) ) {
+			$page_settings = get_post_meta( $post->ID, '_elementor_page_settings', true );
+			if ( is_array( $page_settings ) && self::country_surface( RWGC_Surface_Settings::normalize( $page_settings ) ) ) {
+				return true;
+			}
+			$raw = get_post_meta( $post->ID, '_elementor_data', true );
+			if ( is_string( $raw ) && strlen( $raw ) <= self::MAX_BYTES ) {
+				$nodes = json_decode( $raw, true, self::MAX_DEPTH );
+				$budget = self::MAX_NODES;
+				if ( is_array( $nodes ) && self::elements( $nodes, $budget ) ) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Strictly recognise nonempty country criteria. Do not count pro-only,
+	 * unsupported, empty or disabled rules as usage.
+	 */
+	public static function country_surface( array $settings ): bool {
+		if ( RWGC_Targeting_Surface_Evaluator::is_country_targeting_enabled( $settings )
+			&& self::has_country( RWGC_Targeting_Surface_Evaluator::parse_countries( $settings ) ) ) {
+			return true;
+		}
+		if ( ! RWGC_Targeting_Surface_Evaluator::is_visibility_rules_enabled( $settings ) ) {
+			return false;
+		}
+		// Reuse the same registry resolution used by the targeting evaluator.
+		$set = null;
+		$id = absint( $settings['rwgc_visibility_rule_library'] ?? 0 );
+		if ( ! $id ) {
+			$id = absint( $settings['rwgc_applied_visibility_rule_id'] ?? 0 );
+		}
+		if ( $id ) {
+			$post = RWGC_Visibility_Rule_Repository::get_post( $id );
+			if ( ! $post || 'publish' !== $post->post_status ) {
+				return false;
+			}
+			$set = RWGC_Visibility_Rule_Repository::get_rule_set( $id );
+		} else {
+			$raw = $settings['rwgc_portable_geo_targeting'] ?? $settings['egp_portable_geo_targeting'] ?? '';
+			if ( is_string( $raw ) && strlen( $raw ) <= self::MAX_BYTES ) {
+				$set = RWGC_Targeting_Rule_Set_Schema::sanitize( $raw );
+			}
+		}
+		return is_array( $set ) && self::country_rule( $set );
+	}
+
+	/** A country-only nonempty rule is sufficient; mixed conditions are deferred. */
+	public static function country_rule( array $set ): bool {
+		if ( empty( $set['enabled'] ) || empty( $set['rules'] ) || ! is_array( $set['rules'] ) ) {
+			return false;
+		}
+		foreach ( $set['rules'] as $rule ) {
+			if ( ! is_array( $rule ) || empty( $rule['conditions'] ) || ! is_array( $rule['conditions'] ) ) {
+				return false;
+			}
+			foreach ( $rule['conditions'] as $condition ) {
+				if ( ! is_array( $condition ) || 'country' !== ( $condition['type'] ?? '' )
+					|| ! self::has_country( $condition['value'] ?? array() ) ) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	private static function has_country( $value ): bool {
+		$values = is_array( $value ) ? $value : ( is_string( $value ) ? explode( ',', $value ) : array() );
+		foreach ( $values as $country ) {
+			if ( is_string( $country ) && preg_match( '/^[A-Z]{2}$/D', strtoupper( trim( $country ) ) ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	public static function blocks( array $blocks, int $post_id, bool $geo_ready, int &$budget, int $depth = 0 ): bool {
+		if ( $depth >= self::MAX_DEPTH ) {
+			return false;
+		}
+		foreach ( $blocks as $block ) {
+			if ( --$budget < 0 ) {
+				return false;
+			}
+			if ( ! is_array( $block ) ) {
+				continue;
+			}
+			$name = $block['blockName'] ?? '';
+			$attrs = is_array( $block['attrs'] ?? null ) ? $block['attrs'] : array();
+			$inner = is_array( $block['innerBlocks'] ?? null ) ? $block['innerBlocks'] : array();
+			if ( $geo_ready && 'reactwoo-geocore/geo-content' === $name && ! empty( $inner )
+				&& self::country_surface( RWGC_Surface_Settings::from_block_attributes( $attrs ) ) ) {
+				return true;
+			}
+			if ( 'reactwoo-geocore/ab-test' === $name && self::has_two_arms( $inner ) ) {
+				$id = absint( $attrs['testId'] ?? 0 );
+				$test = $id ? RWGC_AB_Tests::get( $id ) : null;
+				if ( is_array( $test ) && 'publish' === ( $test['status'] ?? '' )
+					&& $post_id === (int) ( $test['config']['source_post_id'] ?? 0 )
+					&& count( $test['config']['variants'] ?? array() ) >= 2 ) {
+					return true;
+				}
+			}
+			if ( self::blocks( $inner, $post_id, $geo_ready, $budget, $depth + 1 ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	public static function has_two_arms( array $blocks ): bool {
+		$arms = array();
+		foreach ( $blocks as $block ) {
+			if ( ! is_array( $block ) || 'reactwoo-geocore/ab-variant' !== ( $block['blockName'] ?? '' )
+				|| empty( $block['innerBlocks'] ) || ! is_array( $block['innerBlocks'] ) ) {
+				continue;
+			}
+			$variant = $block['attrs']['variant'] ?? 'a';
+			if ( in_array( $variant, array( 'a', 'b' ), true ) ) {
+				$arms[ $variant ] = true;
+			}
+		}
+		return isset( $arms['a'], $arms['b'] );
+	}
+
+	private static function elements( array $nodes, int &$budget, int $depth = 0 ): bool {
+		if ( $depth >= self::MAX_DEPTH ) {
+			return false;
+		}
+		foreach ( $nodes as $node ) {
+			if ( --$budget < 0 ) {
+				return false;
+			}
+			if ( ! is_array( $node ) ) {
+				continue;
+			}
+			if ( ! empty( $node['id'] ) && ! empty( $node['elType'] ) && is_array( $node['settings'] ?? null )
+				&& self::country_surface( RWGC_Surface_Settings::normalize( $node['settings'] ) ) ) {
+				return true;
+			}
+			if ( is_array( $node['elements'] ?? null ) && self::elements( $node['elements'], $budget, $depth + 1 ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+}
