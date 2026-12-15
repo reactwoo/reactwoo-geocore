@@ -63,5 +63,15 @@ jobs:
       - name: Publish zip matches package_zip.py twice
         run: composer test:zip-reproducible
 
+      - name: WordPress.org distribution guards
+        run: composer test:wporg-build
+
+      - name: Review PHP syntax
+        run: |
+          for file in includes/class-rwgc-review-*.php; do php -l "$file" || exit 1; done
+          php -l includes/class-rwgc-plugin.php
+          php -l admin/views/dashboard-page.php
+          php -l uninstall.php
+
       - name: Satellite updater transient
         run: composer test:satellite-updater
