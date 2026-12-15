@@ -36,7 +36,7 @@ final class RWGC_Review_Policy {
 		);
 	}
 
-	private static function valid_site( array $site, int $now ): bool {
+	public static function valid_site( array $site, int $now ): bool {
 		if ( self::SCHEMA_VERSION !== ( $site['schema_version'] ?? null ) ) {
 			return false;
 		}
@@ -50,7 +50,7 @@ final class RWGC_Review_Policy {
 			&& ( 0 === $site['last_prompt_at'] || ( $site['first_use_at'] > 0 && $site['last_prompt_at'] >= $site['first_use_at'] ) );
 	}
 
-	private static function valid_user( array $user, int $now ): bool {
+	public static function valid_user( array $user, int $now ): bool {
 		if ( self::SCHEMA_VERSION !== ( $user['schema_version'] ?? null )
 			|| ! is_bool( $user['dismissed'] ?? null )
 			|| ! is_bool( $user['response_pending'] ?? null ) ) {
