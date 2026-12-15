@@ -77,13 +77,13 @@ final class RWGC_Review_Admin {
 
 	/** Dedicated POST handler; no arbitrary redirect target or review tracking. */
 	public static function handle_response(): void {
-		if ( ! self::allowed() || 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) ) {
+		if ( ! self::allowed() || 'POST' !== ( isset( $_SERVER['REQUEST_METHOD'] ) && is_string( $_SERVER['REQUEST_METHOD'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) : '' ) ) {
 			wp_die( esc_html__( 'This action is not available.', 'reactwoo-geocore' ), '', array( 'response' => 403 ) );
 		}
 		$prompt_raw = isset( $_POST['rwgc_review_prompt'] ) && is_string( $_POST['rwgc_review_prompt'] )
-			? wp_unslash( $_POST['rwgc_review_prompt'] ) : '';
+			? sanitize_text_field( wp_unslash( $_POST['rwgc_review_prompt'] ) ) : '';
 		$choice = isset( $_POST['rwgc_review_choice'] ) && is_string( $_POST['rwgc_review_choice'] )
-			? wp_unslash( $_POST['rwgc_review_choice'] ) : '';
+			? sanitize_text_field( wp_unslash( $_POST['rwgc_review_choice'] ) ) : '';
 		if ( ! preg_match( '/^[1-9][0-9]{0,10}$/D', $prompt_raw ) || ! in_array( $choice, array( 'review', 'snooze', 'dismiss' ), true ) ) {
 			wp_die( esc_html__( 'Invalid review request.', 'reactwoo-geocore' ), '', array( 'response' => 400 ) );
 		}
