@@ -12,22 +12,27 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 final class RWGC_Review_Usage {
 	const MAX_POSTS = 20;
+	const MAX_SCAN_OFFSET = 2000;
+	const CURSOR_OPTION = 'rwgc_review_scan_offset_v1';
 	const MAX_BYTES = 262144;
 	const MAX_NODES = 1000;
 	const MAX_DEPTH = 32;
 
 	/**
 	 * Bounded discovery on the administrator's dashboard. A negative result
-	 * is not proof of non-use; unsupported or older content is left alone.
+	 * is not proof of non-use. Rotate through up to 2,020 recent items,
+	 * ordered by stable ID; only one bounded batch per dashboard scan.
 	 */
 	public static function discover(): bool {
+		$offset = min( self::MAX_SCAN_OFFSET, max( 0, (int) get_option( self::CURSOR_OPTION, 0 ) ) );
 		$ids = get_posts(
 			array(
 				'post_type'              => array( 'post', 'page' ),
 				'post_status'            => 'publish',
 				'has_password'           => false,
 				'posts_per_page'         => self::MAX_POSTS,
-				'orderby'                => 'modified',
+				'orderby'                => 'ID',
+				'offset'                 => $offset,
 				'order'                  => 'DESC',
 				'fields'                 => 'ids',
 				'no_found_rows'          => true,
@@ -38,10 +43,16 @@ final class RWGC_Review_Usage {
 		foreach ( $ids as $id ) {
 			$post = get_post( $id );
 			if ( self::qualifies( $post ) ) {
+				delete_option( self::CURSOR_OPTION );
 				return true;
 			}
 		}
+		update_option( self::CURSOR_OPTION, self::next_offset( $offset, count( $ids ) ), false );
 		return false;
+	}
+
+	public static function next_offset( int $offset, int $found ): int {
+		return $found < self::MAX_POSTS || $offset >= self::MAX_SCAN_OFFSET ? 0 : $offset + self::MAX_POSTS;
 	}
 
 	/** Only public, non-password-protected content; no drafts or templates. */
@@ -64,16 +75,16 @@ final class RWGC_Review_Usage {
 
 		// Elementor data may remain after deactivation or switching editors.
 		// Only inspect actual Elementor-built documents while Elementor is loaded.
-		if ( $geo_ready && did_action( 'elementor/loaded' ) && 'builder' === get_post_meta( $post->ID, '_elementor_edit_mode', true ) ) {
+		if ( did_action( 'elementor/loaded' ) && 'builder' === get_post_meta( $post->ID, '_elementor_edit_mode', true ) ) {
 			$page_settings = get_post_meta( $post->ID, '_elementor_page_settings', true );
-			if ( is_array( $page_settings ) && self::country_surface( RWGC_Surface_Settings::normalize( $page_settings ) ) ) {
+			if ( $geo_ready && is_array( $page_settings ) && self::country_surface( RWGC_Surface_Settings::normalize( $page_settings ) ) ) {
 				return true;
 			}
 			$raw = get_post_meta( $post->ID, '_elementor_data', true );
 			if ( is_string( $raw ) && strlen( $raw ) <= self::MAX_BYTES ) {
 				$nodes = json_decode( $raw, true, self::MAX_DEPTH );
 				$budget = self::MAX_NODES;
-				if ( is_array( $nodes ) && self::elements( $nodes, $budget ) ) {
+				if ( is_array( $nodes ) && self::elements( $nodes, (int) $post->ID, $geo_ready, $budget ) ) {
 					return true;
 				}
 			}
@@ -117,7 +128,7 @@ final class RWGC_Review_Usage {
 		return is_array( $set ) && self::country_rule( $set );
 	}
 
-	/** A country-only nonempty rule is sufficient; mixed conditions are deferred. */
+	/** Only nonempty country and country-group conditions qualify. */
 	public static function country_rule( array $set ): bool {
 		if ( empty( $set['enabled'] ) || empty( $set['rules'] ) || ! is_array( $set['rules'] ) ) {
 			return false;
@@ -127,13 +138,28 @@ final class RWGC_Review_Usage {
 				return false;
 			}
 			foreach ( $rule['conditions'] as $condition ) {
-				if ( ! is_array( $condition ) || 'country' !== ( $condition['type'] ?? '' )
-					|| ! self::has_country( $condition['value'] ?? array() ) ) {
+				if ( ! is_array( $condition ) || ! self::country_condition( $condition ) ) {
 					return false;
 				}
 			}
 		}
 		return true;
+	}
+
+	private static function country_condition( array $condition ): bool {
+		$type = $condition['type'] ?? '';
+		$value = $condition['value'] ?? array();
+		if ( 'country' === $type ) {
+			return self::has_country( $value );
+		}
+		return 'country_group' === $type && self::has_group( $value );
+	}
+
+	private static function has_group( $value ): bool {
+		$groups = is_array( $value ) ? $value : ( is_string( $value ) ? explode( ',', $value ) : array() );
+		$groups = array_filter( $groups, 'is_string' );
+		return ! empty( $groups ) && class_exists( 'RWGC_Country_Groups', false )
+			&& self::has_country( RWGC_Country_Groups::expand_groups_to_countries( $groups ) );
 	}
 
 	private static function has_country( $value ): bool {
@@ -158,7 +184,7 @@ final class RWGC_Review_Usage {
 			if ( ! is_array( $block ) ) {
 				continue;
 			}
-			$name = $block['blockName'] ?? '';
+			$name = $block['blockName'] ?? null;
 			$attrs = is_array( $block['attrs'] ?? null ) ? $block['attrs'] : array();
 			$inner = is_array( $block['innerBlocks'] ?? null ) ? $block['innerBlocks'] : array();
 			if ( $geo_ready && 'reactwoo-geocore/geo-content' === $name && ! empty( $inner )
@@ -174,7 +200,7 @@ final class RWGC_Review_Usage {
 					return true;
 				}
 			}
-			if ( 'core/shortcode' === $name && self::shortcode( (string) ( $block['innerHTML'] ?? '' ), $post_id, $geo_ready ) ) {
+			if ( in_array( $name, array( 'core/shortcode', null ), true ) && self::shortcode( (string) ( $block['innerHTML'] ?? '' ), $post_id, $geo_ready ) ) {
 				return true;
 			}
 			if ( self::blocks( $inner, $post_id, $geo_ready, $budget, $depth + 1 ) ) {
@@ -185,11 +211,16 @@ final class RWGC_Review_Usage {
 	}
 
 	/**
-	 * Only dedicated shortcode blocks with actual enclosed content qualify.
+	 * Only dedicated shortcode blocks or classic content with enclosed content qualify.
 	 * Do not execute shortcodes or scan code samples in other block types.
 	 */
 	private static function shortcode( string $content, int $post_id, bool $geo_ready ): bool {
-		if ( strlen( $content ) > self::MAX_BYTES || ! preg_match_all( '/' . get_shortcode_regex( array( 'rwgc_if', 'rwgc_ab' ) ) . '/s', $content, $matches, PREG_SET_ORDER ) ) {
+		if ( strlen( $content ) > self::MAX_BYTES ) {
+			return false;
+		}
+		// Exclude literal examples, comments and code before parsing shortcode syntax.
+		$content = preg_replace( '~<!--.*?-->|<(pre|code|script|style)\b[^>]*>.*?</\1\s*>~is', '', $content );
+		if ( ! is_string( $content ) || ! preg_match_all( '/' . get_shortcode_regex( array( 'rwgc_if', 'rwgc_ab' ) ) . '/s', $content, $matches, PREG_SET_ORDER ) ) {
 			return false;
 		}
 		foreach ( $matches as $match ) {
@@ -203,10 +234,11 @@ final class RWGC_Review_Usage {
 			if ( $geo_ready && 'rwgc_if' === $match[2] ) {
 				// Simple country include/exclude only; advanced combinations
 				// are intentionally left to a later evidence adapter.
-				if ( array_diff( array_keys( $attrs ), array( 'country', 'exclude' ) ) ) {
+				if ( array_diff( array_keys( $attrs ), array( 'country', 'exclude', 'groups', 'groups_exclude' ) ) ) {
 					continue;
 				}
-				if ( self::has_country( $attrs['country'] ?? '' ) || self::has_country( $attrs['exclude'] ?? '' ) ) {
+				if ( self::has_country( $attrs['country'] ?? '' ) || self::has_country( $attrs['exclude'] ?? '' )
+					|| self::has_group( $attrs['groups'] ?? '' ) || self::has_group( $attrs['groups_exclude'] ?? '' ) ) {
 					return true;
 				}
 			}
@@ -242,9 +274,12 @@ final class RWGC_Review_Usage {
 		return isset( $arms['a'], $arms['b'] );
 	}
 
-	private static function elements( array $nodes, int &$budget, int $depth = 0 ): bool {
+	private static function elements( array $nodes, int $post_id, bool $geo_ready, int &$budget, int $depth = 0, bool $nested_ab = false ): bool {
 		if ( $depth >= self::MAX_DEPTH ) {
 			return false;
+		}
+		if ( ! $nested_ab && self::elementor_pair( $nodes, $post_id, $budget, array( 'RWGC_AB_Tests', 'get' ) ) ) {
+			return true;
 		}
 		foreach ( $nodes as $node ) {
 			if ( --$budget < 0 ) {
@@ -253,14 +288,63 @@ final class RWGC_Review_Usage {
 			if ( ! is_array( $node ) ) {
 				continue;
 			}
-			if ( ! empty( $node['id'] ) && ! empty( $node['elType'] ) && is_array( $node['settings'] ?? null )
+			if ( $geo_ready && ! empty( $node['id'] ) && ! empty( $node['elType'] ) && is_array( $node['settings'] ?? null )
 				&& self::country_surface( RWGC_Surface_Settings::normalize( $node['settings'] ) ) ) {
 				return true;
 			}
-			if ( is_array( $node['elements'] ?? null ) && self::elements( $node['elements'], $budget, $depth + 1 ) ) {
+			if ( is_array( $node['elements'] ?? null ) && self::elements( $node['elements'], $post_id, $geo_ready, $budget, $depth + 1, $nested_ab || '' !== self::elementor_role( $node['settings'] ?? array() ) ) ) {
 				return true;
 			}
 		}
 		return false;
 	}
+	/** Match only two saved, paired sibling elements to their own running test. */
+	public static function elementor_pair( array $nodes, int $post_id, int &$budget, callable $get_test ): bool {
+		$pairs = array();
+		foreach ( $nodes as $node ) {
+			if ( --$budget < 0 ) {
+				return false;
+			}
+			if ( ! is_array( $node ) || empty( $node['id'] ) || empty( $node['elType'] ) || ! is_array( $node['settings'] ?? null ) ) {
+				continue;
+			}
+			$s = $node['settings'];
+			$role = self::elementor_role( $s );
+			$id = absint( self::elementor_value( $s, 'rwgc_ab_test' ) );
+			if ( '' === $role || ! $id || 'yes' !== self::elementor_value( $s, 'rwgc_ab_pair_ok' ) ) {
+				continue;
+			}
+			$pairs[ $id ][ $role ][] = (string) $node['id'];
+		}
+		foreach ( $pairs as $id => $arms ) {
+			if ( empty( $arms['a'] ) || empty( $arms['b'] ) ) {
+				continue;
+			}
+			$row = $get_test( $id );
+			$config = is_array( $row ) && is_array( $row['config'] ?? null ) ? $row['config'] : array();
+			if ( 'publish' === ( $row['status'] ?? '' ) && 'elementor' === ( $config['adapter'] ?? '' )
+				&& $post_id === (int) ( $config['source_post_id'] ?? 0 )
+				&& count( $config['variants'] ?? array() ) >= 2
+				&& in_array( $config['element_a'] ?? '', $arms['a'], true )
+				&& in_array( $config['element_b'] ?? '', $arms['b'], true )
+				&& $config['element_a'] !== $config['element_b'] ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static function elementor_role( $settings ): string {
+		$role = self::elementor_value( $settings, 'rwgc_ab_role' );
+		return in_array( $role, array( 'a', 'variant_a' ), true ) ? 'a' : ( in_array( $role, array( 'b', 'variant_b' ), true ) ? 'b' : '' );
+	}
+
+	private static function elementor_value( $settings, string $key ): string {
+		$value = is_array( $settings ) ? ( $settings[ $key ] ?? '' ) : '';
+		if ( is_array( $value ) ) {
+			$value = $value['value'] ?? '';
+		}
+		return is_scalar( $value ) ? strtolower( trim( (string) $value ) ) : '';
+	}
+
 }
