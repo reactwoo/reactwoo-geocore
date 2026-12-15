@@ -45,6 +45,9 @@ final class RWGC_Review_Store {
 		global $wpdb;
 		$table = $wpdb->options;
 		$read = static function () use ( $wpdb, $table ) {
+			if ( $table !== $wpdb->options ) {
+				return false;
+			}
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- WordPress-owned table name; uncached CAS read.
 			$raw = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$table} WHERE option_name = %s", self::OPTION ) );
 			return '' !== $wpdb->last_error ? false : $raw;
@@ -156,11 +159,11 @@ final class RWGC_Review_Store {
 				return null;
 			}
 			if ( ! is_array( $state ) || ! is_array( $state['site'] ?? null ) || ! is_array( $state['users'] ?? null )
-				|| count( $state['users'] ) > self::MAX_USERS ) {
+				|| count( $state['users'] ) > self::MAX_USERS || ! RWGC_Review_Policy::valid_site( $state['site'], $now ) ) {
 				return null;
 			}
 			foreach ( $state['users'] as $key => $user ) {
-				if ( ! is_string( $key ) || ! preg_match( '/^u[1-9][0-9]*$/D', $key ) || ! is_array( $user ) ) {
+				if ( ! is_string( $key ) || ! preg_match( '/^u[1-9][0-9]*$/D', $key ) || ! is_array( $user ) || ! RWGC_Review_Policy::valid_user( $user, $now ) ) {
 					return null;
 				}
 			}
