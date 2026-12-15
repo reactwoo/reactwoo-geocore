@@ -274,6 +274,8 @@ class RWGC_Plugin {
 			RWGC_Insights_Nav::init();
 			RWGC_Admin_Targeting_Nav::init();
 			RWGC_Admin::init();
+			require_once RWGC_PATH . 'includes/class-rwgc-review-admin.php';
+			RWGC_Review_Admin::init();
 			RWGC_Platform_Capabilities_Admin::init();
 		}
 
@@ -330,6 +332,8 @@ class RWGC_Plugin {
 		require_once RWGC_PATH . 'includes/ab/class-rwgc-ab-db.php';
 		RWGC_AB_DB::install();
 		RWGC_Onboarding::flag_activation_redirect();
+		require_once RWGC_PATH . 'includes/class-rwgc-review-store.php';
+		RWGC_Review_Store::for_current_site()->initialize( time() );
 		if ( class_exists( 'RWGC_Page_Version_Routing', false ) ) {
 			RWGC_Page_Version_Routing::activation_flush();
 		}
