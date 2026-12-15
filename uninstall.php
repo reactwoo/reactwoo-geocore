@@ -19,7 +19,7 @@ delete_option( RWGC_Cache::PURGE_OPTION );
 delete_option( RWGC_Cache::PURGE_CURSOR );
 
 /**
- * Remove Geo Core A/B tests on this site, or on every site in a network.
+ * Remove Geo Core A/B tests and review invitation state on each site.
  *
  * Drops only `{prefix}rwgc_ab_daily` and deletes `rwgc_ab_test` posts and their meta.
  * No other plugin table is queried or dropped.
@@ -48,7 +48,7 @@ function rwgc_uninstall_ab_tests() {
 }
 
 /**
- * Remove Geo Core A/B tests for the current site.
+ * Remove Geo Core A/B tests and local review invitation state for the current site.
  *
  * @return void
  */
@@ -64,6 +64,7 @@ function rwgc_uninstall_ab_tests_for_site() {
 		$wpdb->query( "DROP TABLE IF EXISTS `{$table}`" );
 	}
 	delete_option( RWGC_AB_DB::OPTION );
+	delete_option( 'rwgc_review_state_v1' );
 
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 	$post_ids = $wpdb->get_col(
