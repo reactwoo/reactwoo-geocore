@@ -85,6 +85,13 @@ final class RWGC_Review_Store {
 		} );
 	}
 
+	/** Whether the initialized state still lacks qualifying usage evidence. */
+	public function needs_evidence( int $now ): bool {
+		return true === $this->mutate( $now, static function ( array $state ): array {
+			return array( $state, 0 === $state['site']['first_use_at'] );
+		} );
+	}
+
 	/** Call only after verifying an actual qualifying published use. */
 	public function mark_first_use( int $now ): bool {
 		return true === $this->mutate( $now, static function ( array $state ) use ( $now ): array {
