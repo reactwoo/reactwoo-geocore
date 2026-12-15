@@ -104,6 +104,9 @@ final class RWGC_Review_Usage {
 			if ( ! $post || 'publish' !== $post->post_status ) {
 				return false;
 			}
+			if ( class_exists( 'RWGC_Variant_Rule_Applications', false ) && ! RWGC_Variant_Rule_Applications::is_rule_active_for_frontend( $id ) ) {
+				return false;
+			}
 			$set = RWGC_Visibility_Rule_Repository::get_rule_set( $id );
 		} else {
 			$raw = $settings['rwgc_portable_geo_targeting'] ?? $settings['egp_portable_geo_targeting'] ?? '';
@@ -136,7 +139,8 @@ final class RWGC_Review_Usage {
 	private static function has_country( $value ): bool {
 		$values = is_array( $value ) ? $value : ( is_string( $value ) ? explode( ',', $value ) : array() );
 		foreach ( $values as $country ) {
-			if ( is_string( $country ) && preg_match( '/^[A-Z]{2}$/D', strtoupper( trim( $country ) ) ) ) {
+			if ( is_string( $country ) && preg_match( '/^[A-Z]{2}$/D', strtoupper( trim( $country ) ) )
+				&& isset( RWGC_Countries::get_options()[ strtoupper( trim( $country ) ) ] ) ) {
 				return true;
 			}
 		}
