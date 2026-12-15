@@ -36,6 +36,14 @@ final class RWGC_Review_StoreTest extends TestCase {
 		return $store;
 	}
 
+	public function test_discovery_stops_after_first_use(): void {
+		$store = $this->store();
+		$this->assertTrue( $store->initialize( self::START ) );
+		$this->assertTrue( $store->needs_evidence( self::START ) );
+		$this->assertTrue( $store->mark_first_use( self::START + 1 ) );
+		$this->assertFalse( $store->needs_evidence( self::START + 1 ) );
+	}
+
 	public function test_initialize_preserves_original_state(): void {
 		$store = $this->ready();
 		$original = $this->raw;
