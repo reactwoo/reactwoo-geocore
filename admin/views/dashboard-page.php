@@ -212,6 +212,8 @@ $rwgc_setup_progress = class_exists( 'RWGC_Onboarding', false )
 		<?php endif; ?>
 	</div>
 
+	<?php if ( class_exists( 'RWGC_Review_Admin', false ) ) { RWGC_Review_Admin::render(); } ?>
+
 	<details class="rwgc-tech-ref-details">
 		<summary class="rwgc-tech-ref-details__summary"><?php esc_html_e( 'Technical reference and developer tools', 'reactwoo-geocore' ); ?></summary>
 
@@ -226,5 +228,6 @@ $rwgc_setup_progress = class_exists( 'RWGC_Onboarding', false )
 			<p class="description"><a href="<?php echo esc_url( admin_url( 'admin.php?page=rwgc-usage' ) ); ?>"><?php esc_html_e( 'Full reference in Usage', 'reactwoo-geocore' ); ?></a></p>
 		</div>
 
+		<p><a href="https://wordpress.org/support/plugin/reactwoo-geocore/reviews/#new-post" rel="noreferrer"><?php esc_html_e( 'Leave an honest review', 'reactwoo-geocore' ); ?></a> · <a href="https://wordpress.org/support/plugin/reactwoo-geocore/" rel="noreferrer"><?php esc_html_e( 'Get support', 'reactwoo-geocore' ); ?></a></p>
 	</details>
 </div>

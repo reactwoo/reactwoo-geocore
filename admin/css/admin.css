@@ -728,3 +728,19 @@ body.rwgc-admin-sidebar-collapsed #toplevel_page_rwgc-dashboard.wp-has-submenu.w
 .rwgc-pro-status__actions {
   margin: 0;
 }
+
+/* Review card: use gap instead of sibling margins so wrapped rows align. */
+.rwgc-wrap .rwgc-review-card .rwgc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+}
+.rwgc-wrap .rwgc-review-card .rwgc-actions .button {
+  margin: 0;
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
