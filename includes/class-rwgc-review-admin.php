@@ -81,16 +81,18 @@ final class RWGC_Review_Admin {
 			wp_die( esc_html__( 'This action is not available.', 'reactwoo-geocore' ), '', array( 'response' => 403 ) );
 		}
 		$prompt_raw = isset( $_POST['rwgc_review_prompt'] ) && is_string( $_POST['rwgc_review_prompt'] )
-			? sanitize_text_field( wp_unslash( $_POST['rwgc_review_prompt'] ) ) : '';
+			? wp_unslash( $_POST['rwgc_review_prompt'] ) : '';
 		$choice = isset( $_POST['rwgc_review_choice'] ) && is_string( $_POST['rwgc_review_choice'] )
-			? sanitize_key( wp_unslash( $_POST['rwgc_review_choice'] ) ) : '';
+			? wp_unslash( $_POST['rwgc_review_choice'] ) : '';
 		if ( ! preg_match( '/^[1-9][0-9]{0,10}$/D', $prompt_raw ) || ! in_array( $choice, array( 'review', 'snooze', 'dismiss' ), true ) ) {
 			wp_die( esc_html__( 'Invalid review request.', 'reactwoo-geocore' ), '', array( 'response' => 400 ) );
 		}
 		$prompt = (int) $prompt_raw;
 		check_admin_referer( self::nonce_action( $prompt ) );
 		$store = RWGC_Review_Store::for_current_site();
-		$store->respond( get_current_user_id(), $choice, $prompt, time() );
+		if ( ! $store->respond( get_current_user_id(), $choice, $prompt, time() ) ) {
+			wp_die( esc_html__( 'Your review preference could not be saved, or this invitation has already been answered. Return to the dashboard and try again if the invitation is still available.', 'reactwoo-geocore' ), '', array( 'response' => 409, 'back_link' => true ) );
+		}
 		if ( 'review' === $choice ) {
 			// User explicitly chose the constant WordPress.org URL; do not send
 			// the administrator's originating URL, nonce or any query parameters.
