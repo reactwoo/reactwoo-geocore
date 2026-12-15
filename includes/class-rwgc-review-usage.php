@@ -174,8 +174,54 @@ final class RWGC_Review_Usage {
 					return true;
 				}
 			}
+			if ( 'core/shortcode' === $name && self::shortcode( (string) ( $block['innerHTML'] ?? '' ), $post_id, $geo_ready ) ) {
+				return true;
+			}
 			if ( self::blocks( $inner, $post_id, $geo_ready, $budget, $depth + 1 ) ) {
 				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Only dedicated shortcode blocks with actual enclosed content qualify.
+	 * Do not execute shortcodes or scan code samples in other block types.
+	 */
+	private static function shortcode( string $content, int $post_id, bool $geo_ready ): bool {
+		if ( strlen( $content ) > self::MAX_BYTES || ! preg_match_all( '/' . get_shortcode_regex( array( 'rwgc_if', 'rwgc_ab' ) ) . '/s', $content, $matches, PREG_SET_ORDER ) ) {
+			return false;
+		}
+		foreach ( $matches as $match ) {
+			if ( ! empty( $match[1] ) || ! empty( $match[6] ) || '' === trim( (string) ( $match[5] ?? '' ) ) ) {
+				continue;
+			}
+			$attrs = shortcode_parse_atts( $match[3] ?? '' );
+			if ( ! is_array( $attrs ) ) {
+				continue;
+			}
+			if ( $geo_ready && 'rwgc_if' === $match[2] ) {
+				// Simple country include/exclude only; advanced combinations
+				// are intentionally left to a later evidence adapter.
+				if ( array_diff( array_keys( $attrs ), array( 'country', 'exclude' ) ) ) {
+					continue;
+				}
+				if ( self::has_country( $attrs['country'] ?? '' ) || self::has_country( $attrs['exclude'] ?? '' ) ) {
+					return true;
+				}
+			}
+			if ( 'rwgc_ab' === $match[2] ) {
+				$id = absint( $attrs['id'] ?? 0 );
+				$test = $id ? RWGC_AB_Tests::get( $id ) : null;
+				if ( ! is_array( $test ) || 'publish' !== ( $test['status'] ?? '' )
+					|| count( $test['config']['variants'] ?? array() ) < 2
+					|| $post_id !== (int) get_post_meta( $id, RWGC_Shortcodes::AB_SOURCE_META, true ) ) {
+					continue;
+				}
+				$arms = RWGC_Shortcodes::variant_arms( $match[5] );
+				if ( '' !== trim( $arms['a'] ) && '' !== trim( $arms['b'] ) ) {
+					return true;
+				}
 			}
 		}
 		return false;
