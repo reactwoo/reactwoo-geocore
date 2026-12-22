@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.36] - 2026-12-22
+
+### Fixed
+- Builder-request detection no longer fatals when another plugin asks during `plugins_loaded`, before WordPress creates the main query. `RWGC_Builder_Request::resolve_post_id()` called `get_queried_object_id()` while `global $wp_query` was still `null`, which raised `Call to a member function get_queried_object_id() on null`. It now reads the queried object only when `$wp_query` is available, and otherwise treats the document ID as unknown (0). Request parameters such as `elementor-preview` and `post` are still used first.
+
+### Added
+- Local review invitations on the Geo Core dashboard, stored on the site. (From PR #140, already on main after 1.9.35.)
+
 ## [1.9.35] - 2026-12-10
 
 ### Fixed
