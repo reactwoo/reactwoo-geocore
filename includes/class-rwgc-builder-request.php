@@ -146,7 +146,35 @@ class RWGC_Builder_Request {
 		if ( $editor_post_id > 0 ) {
 			return $editor_post_id;
 		}
+		// Only when the main query exists. Plugins can ask during plugins_loaded,
+		// before WordPress creates $wp_query, and get_queried_object_id() would then
+		// call a method on null.
+		if ( ! self::has_main_query() ) {
+			return 0;
+		}
 		$queried = (int) get_queried_object_id();
 		return $queried > 0 ? $queried : 0;
+	}
+
+	/**
+	 * Whether the main query is available for get_queried_object_id().
+	 *
+	 * $wp_query is created after plugins_loaded. A test double without the WP_Query
+	 * class still counts when get_queried_object_id() is defined.
+	 *
+	 * @return bool
+	 */
+	private static function has_main_query() {
+		if ( ! function_exists( 'get_queried_object_id' ) ) {
+			return false;
+		}
+		$query = $GLOBALS['wp_query'] ?? null;
+		if ( ! is_object( $query ) ) {
+			return false;
+		}
+		if ( class_exists( 'WP_Query', false ) ) {
+			return $query instanceof \WP_Query;
+		}
+		return method_exists( $query, 'get_queried_object_id' );
 	}
 }
