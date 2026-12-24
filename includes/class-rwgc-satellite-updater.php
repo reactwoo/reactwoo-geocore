@@ -359,6 +359,9 @@ class RWGC_Satellite_Updater {
 			if ( ! empty( $offer['requires'] ) ) {
 				$plugin_info->requires = $offer['requires'];
 			}
+			if ( ! empty( $offer['requires_php'] ) ) {
+				$plugin_info->requires_php = $offer['requires_php'];
+			}
 			if ( $wporg ) {
 				// Keep what wordpress.org supplied; fill gaps from the ReactWoo offer.
 				foreach ( array( 'icons', 'banners' ) as $image_key ) {
@@ -366,7 +369,7 @@ class RWGC_Satellite_Updater {
 						$plugin_info->{$image_key} = $wporg_meta->{$image_key};
 					}
 				}
-				foreach ( array( 'tested', 'requires' ) as $compat_key ) {
+				foreach ( array( 'tested', 'requires', 'requires_php' ) as $compat_key ) {
 					if ( is_object( $wporg_meta ) && ! empty( $wporg_meta->{$compat_key} ) && is_string( $wporg_meta->{$compat_key} ) ) {
 						$plugin_info->{$compat_key} = $wporg_meta->{$compat_key};
 					}
@@ -442,6 +445,9 @@ class RWGC_Satellite_Updater {
 			}
 			if ( empty( $row->requires ) && ! empty( $info->requires ) && is_string( $info->requires ) ) {
 				$row->requires = $info->requires;
+			}
+			if ( empty( $row->requires_php ) && ! empty( $info->requires_php ) && is_string( $info->requires_php ) ) {
+				$row->requires_php = $info->requires_php;
 			}
 		}
 		return $transient;
@@ -832,6 +838,18 @@ class RWGC_Satellite_Updater {
 		}
 		if ( '' !== $requires ) {
 			$out['requires'] = $requires;
+		}
+		// Minimum PHP: WordPress reads requires_php on the update row to disable
+		// "Update now" and auto-updates on sites whose PHP is too old.
+		$requires_php = '';
+		if ( isset( $data['min_php'] ) ) {
+			$requires_php = self::sanitize_version_string( $data['min_php'] );
+		}
+		if ( '' === $requires_php && isset( $data['requires_php'] ) ) {
+			$requires_php = self::sanitize_version_string( $data['requires_php'] );
+		}
+		if ( '' !== $requires_php ) {
+			$out['requires_php'] = $requires_php;
 		}
 		if ( isset( $data['icons'] ) ) {
 			$icons = self::sanitize_image_map( $data['icons'] );
@@ -1262,7 +1280,11 @@ class RWGC_Satellite_Updater {
 		$info->version      = (string) $data['version'];
 		$info->requires     = $requires;
 		$info->tested       = $tested;
-		$info->requires_php = ! empty( $data['min_php'] ) && is_scalar( $data['min_php'] ) ? (string) $data['min_php'] : '';
+		$requires_php = isset( $data['min_php'] ) ? self::sanitize_version_string( $data['min_php'] ) : '';
+		if ( '' === $requires_php && isset( $data['requires_php'] ) ) {
+			$requires_php = self::sanitize_version_string( $data['requires_php'] );
+		}
+		$info->requires_php = $requires_php;
 		$info->author       = '<a href="https://reactwoo.com">ReactWoo</a>';
 		$info->homepage     = 'https://reactwoo.com';
 

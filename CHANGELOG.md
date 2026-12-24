@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.37] - 2026-12-24
+
+### Changed
+- The updater now treats free and paid plugins differently (PR #142, Decision 416a). Free plugins from WordPress.org (Geo Core itself, or any slug added through `update_channel` or the `rwgc_satellite_updater_wporg_slugs` / `rwgc_satellite_updater_is_wporg_slug` filters) keep the icons, banners and compatibility details that WordPress.org sends, and their "View details" window is left to WordPress.org. The ReactWoo update check still decides the version and package. Paid ReactWoo plugins now show the icons, banners, changelog and compatible WordPress versions published with their release, sanitised, without empty values wiping existing ones.
+
+### Fixed
+- Paid ReactWoo plugin updates now carry their minimum PHP version (`min_php`, or `requires_php`) on the update row as well as in "View details", so WordPress disables "Update now" and auto-updates on sites whose PHP is too old. Before, the minimum was shown in "View details" only, and was not checked to be a version number. Free WordPress.org plugins keep the minimum PHP version WordPress.org sends.
+
 ## [1.9.36] - 2026-12-22
 
 ### Fixed
