@@ -1,0 +1,63 @@
+<?php
+/**
+ * RG-102: loads the agent write foundation, keeps the audit table current and
+ * runs the 12-month retention purge.
+ *
+ * Nothing here enables writes: the global and per-group switches default off,
+ * and the dedicated capabilities are granted to no role.
+ *
+ * @package ReactWoo_Geo_Core
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+/**
+ * Agent write bootstrap.
+ */
+final class RWGC_Agent_Writes_Bootstrap {
+
+	/**
+	 * @return void
+	 */
+	public static function load() {
+		$dir = dirname( __FILE__ ) . '/';
+		require_once $dir . 'class-rwgc-agent-write-registry.php';
+		require_once $dir . 'class-rwgc-agent-entitlement-snapshot.php';
+		require_once $dir . 'class-rwgc-agent-audit.php';
+		require_once $dir . 'class-rwgc-agent-write-policy.php';
+		require_once $dir . 'class-rwgc-agent-writes.php';
+	}
+
+	/**
+	 * @return void
+	 */
+	public static function init() {
+		self::load();
+		add_action( 'admin_init', array( 'RWGC_Agent_Audit', 'install' ) );
+		add_action( RWGC_Agent_Audit::PURGE_HOOK, array( 'RWGC_Agent_Audit', 'purge' ) );
+		add_action( 'init', array( __CLASS__, 'schedule' ) );
+		/**
+		 * Satellites register agent write capabilities here.
+		 *
+		 * @param string $registry Registry class name.
+		 */
+		add_action(
+			'init',
+			static function () {
+				do_action( 'reactwoo_register_agent_writes', 'RWGC_Agent_Write_Registry' );
+			},
+			5
+		);
+	}
+
+	/**
+	 * @return void
+	 */
+	public static function schedule() {
+		if ( function_exists( 'wp_next_scheduled' ) && ! wp_next_scheduled( RWGC_Agent_Audit::PURGE_HOOK ) ) {
+			wp_schedule_event( time() + 3600, 'daily', RWGC_Agent_Audit::PURGE_HOOK );
+		}
+	}
+}

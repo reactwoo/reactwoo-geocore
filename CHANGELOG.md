@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Agent write foundation (RG-102), off by default.** Satellites register agent write capabilities with Core, and Core publishes them as WordPress Abilities through one policy:
+  - global and per-group switches (default off) and dedicated capabilities (granted to no role);
+  - application-password agent identity;
+  - no writes on Cloud-managed sites;
+  - shared `mcp.write.*` entitlements, confirmed within the last 15 minutes;
+  - drafts only, with `confirm` for destructive changes;
+  - object-level authorisation and optimistic concurrency;
+  - 10 writes a minute per site and 100 a day per agent;
+  - a durable, shared audit table that blocks writes when it can't record them, kept 12 months.
+
+  Cloud audit forwarding waits for the Decision Cloud contract. See `docs/architecture/RG-102-AGENT-WRITE-FOUNDATION.md`.
+
 ## [1.9.37] - 2026-12-24
 
 ### Security
