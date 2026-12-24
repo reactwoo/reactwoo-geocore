@@ -130,6 +130,98 @@ final class RWGC_WP_Abilities_Adapter {
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WP core API when present.
 			wp_register_ability( $name, $args );
 		}
+		self::register_write_abilities();
+	}
+
+	/**
+	 * RG-102: register agent write capabilities as abilities. Listed only when
+	 * writes for their group are switched on and the site is managed locally
+	 * (on a Cloud-managed site they are not listed at all). Every call still
+	 * goes through RWGC_Agent_Writes, which re-checks everything.
+	 *
+	 * @return void
+	 */
+	public static function register_write_abilities() {
+		if ( ! class_exists( 'RWGC_Agent_Write_Registry', false ) || 'local' !== RWGC_Agent_Write_Policy::management_mode() ) {
+			return;
+		}
+		foreach ( RWGC_Agent_Write_Registry::all() as $id => $cap ) {
+			if ( ! RWGC_Agent_Write_Policy::group_switched_on( $cap['group'] ) ) {
+				continue;
+			}
+			$name = self::ability_name( $id );
+			if ( '' === $name ) {
+				continue;
+			}
+			$group = $cap['group'];
+			$args  = array(
+				'label'               => $cap['label'],
+				'description'         => $cap['description'] . ' ' . __( 'Creates or changes a draft only; a person publishes it.', 'reactwoo-geocore' ),
+				'category'            => 'reactwoo',
+				'input_schema'        => self::write_input_schema( $cap ),
+				'output_schema'       => array(
+					'type'       => 'object',
+					'required'   => array( 'object_id', 'revision', 'status', 'audit_id' ),
+					'properties' => array(
+						'object_id' => array( 'type' => 'string' ),
+						'revision'  => array( 'type' => 'string' ),
+						'status'    => array( 'type' => 'string', 'enum' => array( 'draft' ) ),
+						'audit_id'  => array( 'type' => 'integer' ),
+					),
+				),
+				'execute_callback'    => static function ( $input = null ) use ( $id ) {
+					return RWGC_Agent_Writes::run( $id, $input );
+				},
+				'permission_callback' => static function ( $input = null ) use ( $group ) {
+					unset( $input );
+					return function_exists( 'current_user_can' ) && current_user_can( RWGC_Agent_Write_Registry::wp_capability( $group ) );
+				},
+				'meta'                => array(
+					'annotations'  => array(
+						'readonly'    => false,
+						'destructive' => (bool) $cap['destructive'],
+						'idempotent'  => false,
+					),
+					'show_in_rest' => true,
+					'mcp'          => array( 'public' => true ),
+				),
+			);
+			$args = apply_filters( 'reactwoo_wp_ability_args', $args, $name, $cap );
+			if ( is_array( $args ) ) {
+				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WP core API when present.
+				wp_register_ability( $name, $args );
+			}
+		}
+	}
+
+	/**
+	 * The capability's schema plus the fields every write takes.
+	 *
+	 * @param array<string, mixed> $cap Registry row.
+	 * @return array<string, mixed>
+	 */
+	public static function write_input_schema( array $cap ) {
+		$schema                         = $cap['input_schema'];
+		$schema['properties']           = isset( $schema['properties'] ) && is_array( $schema['properties'] ) ? $schema['properties'] : array();
+		$schema['properties']['object_id']         = array(
+			'type'        => 'string',
+			'description' => 'Existing object to change. Omit to create a new draft.',
+		);
+		$schema['properties']['expected_revision'] = array(
+			'type'        => 'string',
+			'description' => 'Revision you read. Required when object_id is set; a mismatch is refused.',
+		);
+		$schema['properties']['status']            = array(
+			'type' => 'string',
+			'enum' => array( 'draft' ),
+		);
+		if ( ! empty( $cap['destructive'] ) ) {
+			$schema['properties']['confirm'] = array(
+				'type'        => 'boolean',
+				'description' => 'Must be true for this change.',
+			);
+		}
+		return $schema;
 	}
 
 	/**
