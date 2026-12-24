@@ -134,12 +134,14 @@ final class RWGC_SatelliteUpdaterChannelMetadataTest extends TestCase {
 		$this->assertSame( 0, $GLOBALS['rwgc_upd_wporg_calls'] );
 	}
 
-	public function test_free_wporg_slug_without_a_reactwoo_offer_keeps_the_wordpress_org_row(): void {
-		$wporg        = new stdClass();
-		$wporg->icons = array( '1x' => 'https://ps.w.org/reactwoo-geocore/assets/icon.svg?rev=1' );
+	public function test_free_wporg_slug_without_a_reactwoo_offer_drops_the_wordpress_org_row(): void {
+		// 417b C2: a ReactWoo-channel install must not be offered the wordpress.org zip.
+		$wporg          = new stdClass();
+		$wporg->package = 'https://downloads.wordpress.org/plugin/reactwoo-geocore.1.9.37.zip';
+		$wporg->icons   = array( '1x' => 'https://ps.w.org/reactwoo-geocore/assets/icon.svg?rev=1' );
 		$GLOBALS['rwgc_upd_check'] = array( 'update' => false );
 		$out = RWGC_Satellite_Updater::filter_update_transient( $this->transient( array( self::CORE => '1.9.35' ), array( self::CORE => $wporg ) ) );
-		$this->assertSame( $wporg, $out->response[ self::CORE ] );
+		$this->assertArrayNotHasKey( self::CORE, $out->response );
 	}
 
 	public function test_free_wporg_slug_plugins_api_is_passed_through(): void {

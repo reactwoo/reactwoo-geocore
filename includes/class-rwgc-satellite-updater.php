@@ -303,7 +303,9 @@ class RWGC_Satellite_Updater {
 		// WordPress saves the existing object once, changing only last_checked, before it
 		// calls api.wordpress.org. That save must not log in or call /updates/check.
 		if ( self::save_only_updates_last_checked( $transient ) ) {
-			return $transient;
+			// No remote call here, but a WordPress.org row stored earlier must still not
+			// survive on a ReactWoo-channel install.
+			return self::strip_foreign_wporg_rows( $transient );
 		}
 
 		/**
@@ -346,6 +348,12 @@ class RWGC_Satellite_Updater {
 			$attach_bearer = self::item_attach_bearer_token( $cfg );
 			$offer         = self::offer_for_transient( (string) $slug, $current, $attach_bearer, $cfg );
 			if ( null === $offer || empty( $offer['version'] ) ) {
+				// No ReactWoo offer (no update, HTTP error, WP_Error, or malformed body):
+				// a WordPress.org row must not offer the wordpress.org zip to a
+				// ReactWoo-channel install of a free WordPress.org plugin.
+				if ( $wporg ) {
+					self::strip_foreign_update_row( $transient, $basename );
+				}
 				continue;
 			}
 			$plugin_info              = new stdClass();
@@ -394,6 +402,65 @@ class RWGC_Satellite_Updater {
 	}
 
 	/**
+	 * Remove WordPress.org update rows for registered free WordPress.org plugins.
+	 *
+	 * Only rows this updater did not create (package is not a `reactwoo-update://`
+	 * placeholder) are removed. Does nothing on the WordPress.org distribution.
+	 *
+	 * @param mixed $transient Update plugins transient.
+	 * @return mixed
+	 */
+	private static function strip_foreign_wporg_rows( $transient ) {
+		if ( ! is_object( $transient ) || empty( $transient->response ) || ! is_array( $transient->response ) ) {
+			return $transient;
+		}
+		$items = apply_filters( 'rwgc_satellite_updater_items', self::$items );
+		if ( ! is_array( $items ) ) {
+			$items = self::$items;
+		}
+		foreach ( $items as $slug => $cfg ) {
+			if ( ! is_array( $cfg ) ) {
+				continue;
+			}
+			$basename = isset( $cfg['basename'] ) ? (string) $cfg['basename'] : '';
+			if ( '' === $basename ) {
+				continue;
+			}
+			if ( self::is_wporg_channel( (string) $slug, $cfg, $basename ) ) {
+				self::strip_foreign_update_row( $transient, $basename );
+			}
+		}
+		return $transient;
+	}
+
+	/**
+	 * Remove one update row unless this updater created it.
+	 *
+	 * @param object $transient Update plugins transient.
+	 * @param string $basename  Plugin basename.
+	 * @return void
+	 */
+	private static function strip_foreign_update_row( $transient, $basename ) {
+		if ( function_exists( 'rwgc_is_wordpress_org_distribution' ) && rwgc_is_wordpress_org_distribution() ) {
+			return;
+		}
+		if ( ! isset( $transient->response[ $basename ] ) ) {
+			return;
+		}
+		$row     = $transient->response[ $basename ];
+		$package = '';
+		if ( is_object( $row ) && isset( $row->package ) ) {
+			$package = (string) $row->package;
+		} elseif ( is_array( $row ) && isset( $row['package'] ) ) {
+			$package = (string) $row['package'];
+		}
+		if ( 0 === strpos( $package, self::PACKAGE_PLACEHOLDER ) ) {
+			return;
+		}
+		unset( $transient->response[ $basename ] );
+	}
+
+	/**
 	 * Add wordpress.org icons and banners to our own update row for a free WordPress.org plugin.
 	 *
 	 * The wordpress.org update check puts `icons` on the rows it lists in `response` and
@@ -421,6 +488,11 @@ class RWGC_Satellite_Updater {
 				continue;
 			}
 			if ( ! self::is_wporg_channel( (string) $slug, $cfg, $basename ) ) {
+				continue;
+			}
+			// A transient stored before this version can still hold a wordpress.org row.
+			self::strip_foreign_update_row( $transient, $basename );
+			if ( ! isset( $transient->response[ $basename ] ) || ! is_object( $transient->response[ $basename ] ) ) {
 				continue;
 			}
 			$row = $transient->response[ $basename ];
@@ -597,10 +669,25 @@ class RWGC_Satellite_Updater {
 		if ( null === $parsed ) {
 			return $reply;
 		}
-		$url = self::fresh_download_url( $parsed );
-		if ( is_wp_error( $url ) ) {
-			return $url;
+		$fresh = self::fresh_download( $parsed );
+		if ( is_wp_error( $fresh ) ) {
+			return $fresh;
 		}
+		$url = $fresh['url'];
+
+		// sha256 from the same fresh /updates/check. Absent or empty: no hash to check,
+		// keep the previous behaviour and let WordPress download the zip.
+		$expected = null;
+		if ( array_key_exists( 'sha256', $fresh ) && null !== $fresh['sha256'] && '' !== $fresh['sha256'] ) {
+			$expected = is_string( $fresh['sha256'] ) ? strtolower( trim( $fresh['sha256'] ) ) : '';
+			if ( ! preg_match( '/^[0-9a-f]{64}$/', $expected ) ) {
+				return new WP_Error(
+					'rwgc_updater_sha256_invalid',
+					__( 'ReactWoo returned an invalid checksum for this update, so it was not installed.', 'reactwoo-geocore' )
+				);
+			}
+		}
+
 		if ( ! function_exists( 'download_url' ) && defined( 'ABSPATH' ) ) {
 			require_once ABSPATH . 'wp-admin/includes/file.php';
 		}
@@ -610,7 +697,25 @@ class RWGC_Satellite_Updater {
 				__( 'Could not download the ReactWoo update.', 'reactwoo-geocore' )
 			);
 		}
-		return download_url( $url, 300 );
+		$file = download_url( $url, 300 );
+		if ( null === $expected || is_wp_error( $file ) ) {
+			return $file;
+		}
+		if ( ! is_string( $file ) || '' === $file ) {
+			return $file;
+		}
+
+		$actual = is_readable( $file ) ? hash_file( 'sha256', $file ) : false;
+		if ( ! is_string( $actual ) || ! hash_equals( $expected, strtolower( $actual ) ) ) {
+			if ( file_exists( $file ) ) {
+				unlink( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink, WordPress.PHP.NoSilencedErrors.Discouraged
+			}
+			return new WP_Error(
+				'rwgc_updater_sha256_mismatch',
+				__( 'The downloaded ReactWoo update did not match its published checksum, so it was not installed. Try again later.', 'reactwoo-geocore' )
+			);
+		}
+		return $file;
 	}
 
 	/**
@@ -813,6 +918,10 @@ class RWGC_Satellite_Updater {
 		if ( $keep_package ) {
 			$out['package'] = (string) $data['download_url'];
 		}
+		if ( array_key_exists( 'sha256', $data ) ) {
+			// Kept raw; the download step rejects anything that is not 64 hex characters.
+			$out['sha256'] = $data['sha256'];
+		}
 		$tested = '';
 		if ( isset( $data['tested_up_to'] ) ) {
 			$tested = self::sanitize_version_string( $data['tested_up_to'] );
@@ -897,6 +1006,17 @@ class RWGC_Satellite_Updater {
 	 * @return string|\WP_Error
 	 */
 	private static function fresh_download_url( array $parsed ) {
+		$fresh = self::fresh_download( $parsed );
+		return is_wp_error( $fresh ) ? $fresh : $fresh['url'];
+	}
+
+	/**
+	 * Fresh signed download URL and the sha256 published with it.
+	 *
+	 * @param array{slug: string, version: string, current: string} $parsed Placeholder parts.
+	 * @return array{url: string, sha256?: mixed}|\WP_Error
+	 */
+	private static function fresh_download( array $parsed ) {
 		$slug  = $parsed['slug'];
 		$items = apply_filters( 'rwgc_satellite_updater_items', self::$items );
 		if ( ! is_array( $items ) ) {
@@ -929,7 +1049,11 @@ class RWGC_Satellite_Updater {
 				__( 'ReactWoo did not return a download link for this update. Open Plugins and try again.', 'reactwoo-geocore' )
 			);
 		}
-		return $package;
+		$fresh = array( 'url' => $package );
+		if ( array_key_exists( 'sha256', $result['offer'] ) ) {
+			$fresh['sha256'] = $result['offer']['sha256'];
+		}
+		return $fresh;
 	}
 
 	/**
