@@ -580,9 +580,14 @@ $callback_package = isset( $called->response[ $callback ] ) ? (string) $called->
 rwgc_upd_assert( 'a bearer callback receives the 10 second login timeout', RWGC_Test_Bearer::$timeouts === array( 10 ) );
 rwgc_upd_assert( 'a callback plugin also stores a placeholder', 0 === strpos( $callback_package, 'reactwoo-update://reactwoo-callback' ) && false === strpos( $callback_package, 'X-Amz-' ) );
 
-$info = RWGC_Satellite_Updater::filter_plugins_api( false, 'plugin_information', (object) array( 'slug' => 'reactwoo-geocore' ) );
+// reactwoo-geocore is a free WordPress.org plugin: its details modal stays with wordpress.org.
+$before    = rwgc_upd_posts();
+$core_info = RWGC_Satellite_Updater::filter_plugins_api( false, 'plugin_information', (object) array( 'slug' => 'reactwoo-geocore' ) );
+rwgc_upd_assert( 'free WordPress.org plugin details are left to wordpress.org and make no API call', false === $core_info && rwgc_upd_posts() === $before );
+
+$info = RWGC_Satellite_Updater::filter_plugins_api( false, 'plugin_information', (object) array( 'slug' => 'reactwoo-callback' ) );
 $detail_checks = rwgc_upd_posts_matching( '/updates/check' );
-rwgc_upd_assert( 'plugin details use the 8 second check timeout', is_object( $info ) && '1.2.0' !== $info->version && 8 === (int) $detail_checks[ count( $detail_checks ) - 1 ]['args']['timeout'] );
+rwgc_upd_assert( 'plugin details use the 8 second check timeout', is_object( $info ) && 8 === (int) $detail_checks[ count( $detail_checks ) - 1 ]['args']['timeout'] );
 
 if ( 0 !== $GLOBALS['rw_failed'] ) {
 	fwrite( STDERR, $GLOBALS['rw_failed'] . " failed\n" );

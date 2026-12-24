@@ -206,6 +206,9 @@ class RWGC_Satellite_Updater {
 		}
 		self::$hooks_added = true;
 		add_filter( 'pre_set_site_transient_update_plugins', array( __CLASS__, 'filter_update_transient' ), 50, 1 );
+		// When wordpress.org sent no row at all for a free WordPress.org plugin,
+		// look up its icons so our update row still shows them.
+		add_filter( 'site_transient_update_plugins', array( __CLASS__, 'filter_saved_update_transient' ), 20, 1 );
 		add_filter( 'plugins_api', array( __CLASS__, 'filter_plugins_api' ), 10, 3 );
 		add_filter( 'upgrader_pre_download', array( __CLASS__, 'filter_upgrader_pre_download' ), 10, 4 );
 		add_action( 'admin_init', array( __CLASS__, 'handle_admin_force_check' ) );
@@ -321,6 +324,21 @@ class RWGC_Satellite_Updater {
 			if ( '' === $basename || ! isset( $transient->checked[ $basename ] ) ) {
 				continue;
 			}
+			$wporg = self::is_wporg_channel( (string) $slug, $cfg, $basename );
+
+			// Metadata wordpress.org already sent for a free WordPress.org plugin, from its
+			// update row or from its no-update row. The ReactWoo offer still decides the
+			// version and package (this updater only runs on the ReactWoo distribution,
+			// which must not be replaced by the wordpress.org zip).
+			$wporg_meta = null;
+			if ( $wporg ) {
+				if ( isset( $transient->response[ $basename ] ) && is_object( $transient->response[ $basename ] ) ) {
+					$wporg_meta = $transient->response[ $basename ];
+				} elseif ( isset( $transient->no_update[ $basename ] ) && is_object( $transient->no_update[ $basename ] ) ) {
+					$wporg_meta = $transient->no_update[ $basename ];
+				}
+			}
+
 			$current = (string) $transient->checked[ $basename ];
 			if ( '' === $current && isset( $cfg['version'] ) ) {
 				$current = (string) $cfg['version'];
@@ -341,13 +359,221 @@ class RWGC_Satellite_Updater {
 			if ( ! empty( $offer['requires'] ) ) {
 				$plugin_info->requires = $offer['requires'];
 			}
+			if ( $wporg ) {
+				// Keep what wordpress.org supplied; fill gaps from the ReactWoo offer.
+				foreach ( array( 'icons', 'banners' ) as $image_key ) {
+					if ( is_object( $wporg_meta ) && ! empty( $wporg_meta->{$image_key} ) && is_array( $wporg_meta->{$image_key} ) ) {
+						$plugin_info->{$image_key} = $wporg_meta->{$image_key};
+					}
+				}
+				foreach ( array( 'tested', 'requires' ) as $compat_key ) {
+					if ( is_object( $wporg_meta ) && ! empty( $wporg_meta->{$compat_key} ) && is_string( $wporg_meta->{$compat_key} ) ) {
+						$plugin_info->{$compat_key} = $wporg_meta->{$compat_key};
+					}
+				}
+			}
+			if ( ! $wporg ) {
+				if ( ! empty( $offer['icons'] ) && is_array( $offer['icons'] ) ) {
+					$plugin_info->icons = $offer['icons'];
+				}
+				if ( ! empty( $offer['banners'] ) && is_array( $offer['banners'] ) ) {
+					$plugin_info->banners = $offer['banners'];
+				}
+			}
 			if ( ! isset( $transient->response ) || ! is_array( $transient->response ) ) {
 				$transient->response = array();
 			}
 			$transient->response[ $basename ] = $plugin_info;
+			if ( $wporg && isset( $transient->no_update[ $basename ] ) ) {
+				// wordpress.org reported no update for this row; it is an update now.
+				unset( $transient->no_update[ $basename ] );
+			}
 		}
 
 		return $transient;
+	}
+
+	/**
+	 * Add wordpress.org icons and banners to our own update row for a free WordPress.org plugin.
+	 *
+	 * The wordpress.org update check puts `icons` on the rows it lists in `response` and
+	 * `no_update`, and filter_update_transient() copies those onto our row. When wordpress.org
+	 * listed the plugin in neither, the row has no icons. Ask wordpress.org for the plugin
+	 * information and copy them.
+	 *
+	 * @param mixed $transient Update plugins transient.
+	 * @return mixed
+	 */
+	public static function filter_saved_update_transient( $transient ) {
+		if ( ! is_object( $transient ) || empty( $transient->response ) || ! is_array( $transient->response ) ) {
+			return $transient;
+		}
+		$items = apply_filters( 'rwgc_satellite_updater_items', self::$items );
+		if ( ! is_array( $items ) ) {
+			$items = self::$items;
+		}
+		foreach ( $items as $slug => $cfg ) {
+			if ( ! is_array( $cfg ) ) {
+				continue;
+			}
+			$basename = isset( $cfg['basename'] ) ? (string) $cfg['basename'] : '';
+			if ( '' === $basename || ! isset( $transient->response[ $basename ] ) || ! is_object( $transient->response[ $basename ] ) ) {
+				continue;
+			}
+			if ( ! self::is_wporg_channel( (string) $slug, $cfg, $basename ) ) {
+				continue;
+			}
+			$row = $transient->response[ $basename ];
+			if ( ! empty( $row->icons ) ) {
+				continue;
+			}
+			$info = self::wporg_plugin_information( (string) $slug );
+			if ( ! is_object( $info ) ) {
+				continue;
+			}
+			if ( ! empty( $info->icons ) && is_array( $info->icons ) ) {
+				$row->icons = $info->icons;
+			}
+			if ( empty( $row->banners ) && ! empty( $info->banners ) && is_array( $info->banners ) ) {
+				$row->banners = $info->banners;
+			}
+			if ( empty( $row->tested ) && ! empty( $info->tested ) && is_string( $info->tested ) ) {
+				$row->tested = $info->tested;
+			}
+			if ( empty( $row->requires ) && ! empty( $info->requires ) && is_string( $info->requires ) ) {
+				$row->requires = $info->requires;
+			}
+		}
+		return $transient;
+	}
+
+	/**
+	 * Plugin information from wordpress.org, cached for a day (an hour after a failure).
+	 *
+	 * @param string $slug Plugin slug.
+	 * @return object|null
+	 */
+	private static function wporg_plugin_information( $slug ) {
+		$key    = 'rwgc_wporg_info_' . md5( (string) $slug );
+		$cached = function_exists( 'get_site_transient' ) ? get_site_transient( $key ) : false;
+		if ( is_array( $cached ) && array_key_exists( 'info', $cached ) ) {
+			return is_object( $cached['info'] ) ? $cached['info'] : null;
+		}
+		if ( ! function_exists( 'plugins_api' ) && defined( 'ABSPATH' ) && is_readable( ABSPATH . 'wp-admin/includes/plugin-install.php' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/plugin-install.php';
+		}
+		if ( ! function_exists( 'plugins_api' ) ) {
+			return null;
+		}
+		$info = plugins_api(
+			'plugin_information',
+			array(
+				'slug'   => (string) $slug,
+				'fields' => array(
+					'icons'             => true,
+					'banners'           => true,
+					'sections'          => false,
+					'description'       => false,
+					'short_description' => false,
+				),
+			)
+		);
+		$ok   = is_object( $info ) && ! is_wp_error( $info );
+		if ( function_exists( 'set_site_transient' ) ) {
+			set_site_transient( $key, array( 'info' => $ok ? $info : null ), $ok ? DAY_IN_SECONDS : HOUR_IN_SECONDS );
+		}
+		return $ok ? $info : null;
+	}
+
+	/**
+	 * Whether a registered plugin is a free plugin hosted on WordPress.org.
+	 *
+	 * Those plugins keep wordpress.org metadata: the update row keeps wordpress.org
+	 * icons, banners, and compatibility when wordpress.org supplied them, and the
+	 * "View details" modal is served by wordpress.org.
+	 *
+	 * A registration can set `'update_channel' => 'wporg'` or `'reactwoo'`. Otherwise
+	 * `reactwoo-geocore` is the default WordPress.org slug.
+	 *
+	 * @param string               $slug     Catalog slug.
+	 * @param array<string, mixed> $cfg      Item config.
+	 * @param string               $basename Plugin basename.
+	 * @return bool
+	 */
+	public static function is_wporg_channel( $slug, $cfg = array(), $basename = '' ) {
+		$slug = sanitize_key( (string) $slug );
+		if ( is_array( $cfg ) && isset( $cfg['update_channel'] ) && is_string( $cfg['update_channel'] ) ) {
+			$channel = strtolower( trim( $cfg['update_channel'] ) );
+			if ( 'wporg' === $channel || 'reactwoo' === $channel ) {
+				$is_wporg = 'wporg' === $channel;
+				return (bool) apply_filters( 'rwgc_satellite_updater_is_wporg_slug', $is_wporg, $slug, $basename );
+			}
+		}
+		/**
+		 * Catalog slugs of free plugins hosted on WordPress.org.
+		 *
+		 * @param string[] $slugs Slugs.
+		 */
+		$slugs    = apply_filters( 'rwgc_satellite_updater_wporg_slugs', array( 'reactwoo-geocore' ) );
+		$slugs    = is_array( $slugs ) ? array_map( 'sanitize_key', array_filter( $slugs, 'is_string' ) ) : array();
+		$is_wporg = in_array( $slug, $slugs, true );
+
+		/**
+		 * Whether one registered plugin uses the WordPress.org channel.
+		 *
+		 * @param bool   $is_wporg Whether the slug is a free WordPress.org plugin.
+		 * @param string $slug     Catalog slug.
+		 * @param string $basename Plugin basename.
+		 */
+		return (bool) apply_filters( 'rwgc_satellite_updater_is_wporg_slug', $is_wporg, $slug, $basename );
+	}
+
+	/**
+	 * Sanitize an icons or banners map from the updates API.
+	 *
+	 * Keeps string keys and http/https URLs only.
+	 *
+	 * @param mixed $value Raw value.
+	 * @return array<string, string>
+	 */
+	private static function sanitize_image_map( $value ) {
+		if ( is_object( $value ) ) {
+			$value = get_object_vars( $value );
+		}
+		if ( ! is_array( $value ) ) {
+			return array();
+		}
+		$out = array();
+		foreach ( $value as $key => $url ) {
+			if ( ! is_string( $key ) || ! is_string( $url ) ) {
+				continue;
+			}
+			$key = sanitize_key( $key );
+			$url = trim( $url );
+			if ( '' === $key || '' === $url || ! preg_match( '#^https?://#i', $url ) ) {
+				continue;
+			}
+			$clean = function_exists( 'esc_url_raw' ) ? esc_url_raw( $url, array( 'http', 'https' ) ) : $url;
+			if ( ! is_string( $clean ) || '' === $clean || ! preg_match( '#^https?://#i', $clean ) ) {
+				continue;
+			}
+			$out[ $key ] = $clean;
+		}
+		return $out;
+	}
+
+	/**
+	 * A version string from the API, or '' when it is not one.
+	 *
+	 * @param mixed $value Raw value.
+	 * @return string
+	 */
+	private static function sanitize_version_string( $value ) {
+		if ( ! is_scalar( $value ) ) {
+			return '';
+		}
+		$value = trim( (string) $value );
+		return preg_match( '/^\d+(\.\d+){0,3}$/', $value ) ? $value : '';
 	}
 
 	/**
@@ -587,11 +813,37 @@ class RWGC_Satellite_Updater {
 		if ( $keep_package ) {
 			$out['package'] = (string) $data['download_url'];
 		}
-		if ( ! empty( $data['tested_up_to'] ) ) {
-			$out['tested'] = (string) $data['tested_up_to'];
+		$tested = '';
+		if ( isset( $data['tested_up_to'] ) ) {
+			$tested = self::sanitize_version_string( $data['tested_up_to'] );
 		}
-		if ( ! empty( $data['min_wp'] ) ) {
-			$out['requires'] = (string) $data['min_wp'];
+		if ( '' === $tested && isset( $data['tested'] ) ) {
+			$tested = self::sanitize_version_string( $data['tested'] );
+		}
+		if ( '' !== $tested ) {
+			$out['tested'] = $tested;
+		}
+		$requires = '';
+		if ( isset( $data['min_wp'] ) ) {
+			$requires = self::sanitize_version_string( $data['min_wp'] );
+		}
+		if ( '' === $requires && isset( $data['requires'] ) ) {
+			$requires = self::sanitize_version_string( $data['requires'] );
+		}
+		if ( '' !== $requires ) {
+			$out['requires'] = $requires;
+		}
+		if ( isset( $data['icons'] ) ) {
+			$icons = self::sanitize_image_map( $data['icons'] );
+			if ( ! empty( $icons ) ) {
+				$out['icons'] = $icons;
+			}
+		}
+		if ( isset( $data['banners'] ) ) {
+			$banners = self::sanitize_image_map( $data['banners'] );
+			if ( ! empty( $banners ) ) {
+				$out['banners'] = $banners;
+			}
 		}
 		$debug_context['result']          = 'update_available';
 		$debug_context['offered_version'] = (string) $data['version'];
@@ -945,6 +1197,11 @@ class RWGC_Satellite_Updater {
 		}
 		$cfg = $items[ $slug ];
 
+		// Free WordPress.org plugins: wordpress.org serves the details modal.
+		if ( self::is_wporg_channel( $slug, $cfg, isset( $cfg['basename'] ) ? (string) $cfg['basename'] : '' ) ) {
+			return $result;
+		}
+
 		$attach_bearer = self::item_attach_bearer_token( $cfg );
 		$headers       = array(
 			'Content-Type' => 'application/json',
@@ -990,19 +1247,49 @@ class RWGC_Satellite_Updater {
 			return $result;
 		}
 
+		$requires = isset( $data['min_wp'] ) ? self::sanitize_version_string( $data['min_wp'] ) : '';
+		if ( '' === $requires && isset( $data['requires'] ) ) {
+			$requires = self::sanitize_version_string( $data['requires'] );
+		}
+		$tested = isset( $data['tested_up_to'] ) ? self::sanitize_version_string( $data['tested_up_to'] ) : '';
+		if ( '' === $tested && isset( $data['tested'] ) ) {
+			$tested = self::sanitize_version_string( $data['tested'] );
+		}
+
 		$info               = new stdClass();
 		$info->name         = isset( $cfg['name'] ) ? (string) $cfg['name'] : $slug;
 		$info->slug         = $slug;
 		$info->version      = (string) $data['version'];
-		$info->requires     = ! empty( $data['min_wp'] ) ? (string) $data['min_wp'] : '';
-		$info->tested       = ! empty( $data['tested_up_to'] ) ? (string) $data['tested_up_to'] : '';
-		$info->requires_php = ! empty( $data['min_php'] ) ? (string) $data['min_php'] : '';
+		$info->requires     = $requires;
+		$info->tested       = $tested;
+		$info->requires_php = ! empty( $data['min_php'] ) && is_scalar( $data['min_php'] ) ? (string) $data['min_php'] : '';
 		$info->author       = '<a href="https://reactwoo.com">ReactWoo</a>';
 		$info->homepage     = 'https://reactwoo.com';
-		$info->sections     = array(
+
+		$changelog = '';
+		if ( isset( $data['changelog_html'] ) && is_string( $data['changelog_html'] ) && '' !== trim( $data['changelog_html'] ) ) {
+			$changelog = function_exists( 'wp_kses_post' ) ? wp_kses_post( $data['changelog_html'] ) : wp_strip_all_tags( $data['changelog_html'] );
+		}
+		if ( '' === trim( (string) $changelog ) && is_object( $result ) && isset( $result->sections['changelog'] ) && is_string( $result->sections['changelog'] ) ) {
+			$changelog = $result->sections['changelog'];
+		}
+		$info->sections = array(
 			'description' => isset( $cfg['description'] ) ? (string) $cfg['description'] : '',
-			'changelog'     => ! empty( $data['changelog_html'] ) ? (string) $data['changelog_html'] : '',
+			'changelog'   => (string) $changelog,
 		);
+
+		$icons = isset( $data['icons'] ) ? self::sanitize_image_map( $data['icons'] ) : array();
+		if ( ! empty( $icons ) ) {
+			$info->icons = $icons;
+		} elseif ( is_object( $result ) && ! empty( $result->icons ) && is_array( $result->icons ) ) {
+			$info->icons = $result->icons;
+		}
+		$banners = isset( $data['banners'] ) ? self::sanitize_image_map( $data['banners'] ) : array();
+		if ( ! empty( $banners ) ) {
+			$info->banners = $banners;
+		} elseif ( is_object( $result ) && ! empty( $result->banners ) && is_array( $result->banners ) ) {
+			$info->banners = $result->banners;
+		}
 
 		return $info;
 	}
