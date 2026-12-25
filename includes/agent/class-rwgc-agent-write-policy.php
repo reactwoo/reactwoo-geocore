@@ -49,6 +49,7 @@ final class RWGC_Agent_Write_Policy {
 		'draft_only',
 		'confirmation_required',
 		'object_forbidden',
+		'object_not_draft',
 		'revision_required',
 		'revision_conflict',
 		'rate_limited_site',
@@ -60,7 +61,7 @@ final class RWGC_Agent_Write_Policy {
 	 * Decide. Facts keys (all required; missing facts fail closed):
 	 * enabled, group_enabled, capability_known, agent_id, user_can,
 	 * management_mode, entitled, snapshot_age (int|null), requested_status,
-	 * destructive, confirm, object_allowed, creating, expected_revision,
+	 * destructive, confirm, object_allowed, creating, object_is_draft, expected_revision,
 	 * current_revision, site_writes_last_minute, agent_writes_today,
 	 * audit_available.
 	 *
@@ -104,6 +105,10 @@ final class RWGC_Agent_Write_Policy {
 		}
 		if ( true !== ( $f['object_allowed'] ?? null ) ) {
 			return $deny( 'object_forbidden' );
+		}
+		if ( true !== ( $f['creating'] ?? null ) && true !== ( $f['object_is_draft'] ?? null ) ) {
+			// Agents never edit a live object; they make a new draft instead.
+			return $deny( 'object_not_draft' );
 		}
 		if ( true !== ( $f['creating'] ?? null ) ) {
 			$expected = $f['expected_revision'] ?? null;
@@ -157,9 +162,13 @@ final class RWGC_Agent_Write_Policy {
 		$creating = is_array( $cap ) && empty( $input['object_id'] );
 		$current  = null;
 		$object   = false;
+		$is_draft = false;
 		if ( is_array( $cap ) ) {
-			$object  = (bool) call_user_func( $cap['authorize_object'], $input, $user_id );
-			$current = $creating ? null : call_user_func( $cap['current_revision'], $input );
+			$object = (bool) call_user_func( $cap['authorize_object'], $input, $user_id );
+			if ( ! $creating && $object ) {
+				$current  = call_user_func( $cap['current_revision'], $input );
+				$is_draft = 'draft' === call_user_func( $cap['object_status'], (string) $input['object_id'] );
+			}
 		}
 		$now = time();
 		return array(
@@ -167,7 +176,7 @@ final class RWGC_Agent_Write_Policy {
 			'group_enabled'           => '' !== $group && self::group_switched_on( $group ),
 			'capability_known'        => is_array( $cap ),
 			'agent_id'                => (string) $agent_id,
-			'user_can'                => '' !== $group && function_exists( 'current_user_can' ) && current_user_can( RWGC_Agent_Write_Registry::wp_capability( $group ) ),
+			'user_can'                => '' !== $group && self::user_can_group( $group ),
 			'management_mode'         => self::management_mode(),
 			'entitled'                => '' !== $group && class_exists( 'RWGC_Entitlements', false ) && RWGC_Entitlements::allows( RWGC_Agent_Write_Registry::entitlement_key( $group ) ),
 			'snapshot_age'            => '' === $group ? null : RWGC_Agent_Entitlement_Snapshot::age_for( RWGC_Agent_Write_Registry::entitlement_key( $group ), $now ),
@@ -176,12 +185,27 @@ final class RWGC_Agent_Write_Policy {
 			'confirm'                 => true === ( $input['confirm'] ?? null ),
 			'object_allowed'          => $object,
 			'creating'                => $creating,
+			'object_is_draft'         => $is_draft,
 			'expected_revision'       => isset( $input['expected_revision'] ) ? (string) $input['expected_revision'] : null,
 			'current_revision'        => is_string( $current ) ? $current : null,
 			'site_writes_last_minute' => $audit->count_applied_since( $now - 60, null ),
 			'agent_writes_today'      => $audit->count_applied_since( (int) strtotime( gmdate( 'Y-m-d 00:00:00', $now ) . ' UTC' ), (string) $agent_id ),
 			'audit_available'         => $audit->available(),
 		);
+	}
+
+	/**
+	 * Dedicated capability AND the group's base capability (so a role
+	 * downgrade removes access even when the dedicated one was granted to the
+	 * user directly).
+	 *
+	 * @param string $group Group.
+	 * @return bool
+	 */
+	public static function user_can_group( $group ) {
+		return function_exists( 'current_user_can' )
+			&& current_user_can( RWGC_Agent_Write_Registry::wp_capability( $group ) )
+			&& current_user_can( RWGC_Agent_Write_Registry::base_capability( $group ) );
 	}
 
 	/**
@@ -192,6 +216,12 @@ final class RWGC_Agent_Write_Policy {
 	public static function management_mode() {
 		if ( ! class_exists( 'RWGC_Cloud_Connection', false ) ) {
 			return 'local';
+		}
+		if ( function_exists( 'get_option' ) ) {
+			$raw = get_option( RWGC_Cloud_Connection::OPTION, false );
+			if ( false !== $raw && ! is_array( $raw ) ) {
+				return 'cloud';
+			}
 		}
 		$conn = RWGC_Cloud_Connection::get();
 		$mode = is_array( $conn ) && isset( $conn['management_mode'] ) ? (string) $conn['management_mode'] : 'local';
@@ -222,6 +252,8 @@ final class RWGC_Agent_Write_Policy {
 				return $t( 'Agents can create drafts only. A person must review and publish them.' );
 			case 'confirmation_required':
 				return $t( 'This change removes something. Send confirm: true to go ahead.' );
+			case 'object_not_draft':
+				return $t( 'Agents can only change drafts. Create a new draft instead of changing the live version.' );
 			case 'revision_required':
 			case 'revision_conflict':
 				return $t( 'This item changed since it was read. Read it again and retry with its current revision.' );

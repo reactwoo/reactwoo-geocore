@@ -26,17 +26,35 @@ Status: **implemented on branch `feat/rg-102-agent-write-foundation`, not releas
 | 2 | `group_disabled` | `reactwoo_agent_write_groups[group]` is on (default off). |
 | 3 | `unknown_capability` | The capability is registered. |
 | 4 | `agent_unauthenticated` | Called with an **application password**: `user:<id>:app:<uuid>`. A browser session is not an agent. |
-| 5 | `capability_missing` | The user has `reactwoo_agent_write_<group>`. No role has it by default. |
+| 5 | `capability_missing` | The user has `reactwoo_agent_write_<group>` **and** the group's base capability: `manage_options` for targeting and experiments, `edit_pages` for page versions, `manage_woocommerce` for commerce. A role downgrade therefore removes access even when the dedicated capability was granted to the user directly (RG102-9). No role has the dedicated capability by default. |
 | 6 | `cloud_managed` | `management_mode` is `local`. Anything unreadable counts as Cloud. |
 | 7 | `not_entitled` | `RWGC_Entitlements::allows('mcp.write.<group>')`, the same answer for a standalone licence or a Cloud plan. |
 | 8 | `entitlement_stale` | The grant was confirmed no more than 15 minutes ago. |
 | 9 | `draft_only` | The requested status is `draft`. Publishing is a human action. |
 | 10 | `confirmation_required` | A destructive capability needs `confirm: true`. Unknown destructiveness counts as destructive. |
 | 11 | `object_forbidden` | The capability's `authorize_object` allows this user and object. |
+| 11a | `object_not_draft` | An existing object can be changed only while its **stored** status is draft. Agents never edit a live object; they create a new draft. |
 | 12 | `revision_required` / `revision_conflict` | Changing an existing object needs an `expected_revision` that matches the current one (constant-time compare). |
 | 13 | `rate_limited_site` | Fewer than 10 writes in the last minute for the site. |
 | 14 | `rate_limited_agent` | Fewer than 100 writes today (UTC) for this agent on this site. |
 | 15 | `audit_unavailable` | The audit store can be written. If the pending row still fails, the write is refused. |
+
+**Human publication is enforced by Core (RG102-1), not trusted to the executor.** Capabilities must also provide `object_status` (the stored status, where `draft` means not live) and `force_draft`:
+
+1. **While the executor runs,** `wp_insert_post_data` turns any `publish`, `future` or `private` save into `draft`.
+2. **Afterwards,** Core reads the stored status of the object the executor names and of the object the call targeted, whatever the executor returned and even if it threw an exception. An unreadable status counts as live.
+3. **If anything is live,** Core calls `force_draft` and checks again. It records `publish_reverted` or `publish_revert_failed`, returns `publish_blocked`, switches the capability's group off and fires `reactwoo_agent_write_contract_breach`.
+
+**Audit close-out (RG102-3):** if the closing update fails twice, the call returns `audit_incomplete` (503) rather than success. The pending row stays as evidence. The daily job marks rows still pending after 15 minutes as `unconfirmed` and fires `reactwoo_agent_audit_unconfirmed`. These rows still count against rate limits.
+
+**Other robustness fixes from Grok's QA:**
+
+- **Scope names (RG102-4):** compared after normalising case, spacing and plurals. Synonyms are covered too: pricing, sale, gateway, stock.
+- **Cloud setting:** a corrupt `rwgc_cloud_connection` option counts as Cloud-managed (RG102-7).
+- **Locking:** where `GET_LOCK` is unsupported (the SQLite drop-in), an atomic option row with a 30-second expiry is used instead (RG102-8).
+- **Listing:** a known user without the capability doesn't see write abilities. An application-password user who isn't resolved yet still sees the definitions, and every call is refused (RG102-5).
+
+**Decision recorded (RG102-6):** the daily limit is per agent credential (application password), as specified ("100 writes/day/agent/site"). Each password is created and revoked by an administrator. A per-user cap across passwords can be added if Paul wants it.
 
 Other runner outcomes are `busy` (another agent write holds the lock), `invalid_result` (the executor broke the draft contract: recorded as failed and reported) and `execution_failed`.
 
@@ -58,6 +76,7 @@ Other runner outcomes are `busy` (another agent write holds the lock), `invalid_
 ## Rollback
 
 - **Immediate:** set `reactwoo_agent_writes_enabled` off. All abilities disappear on the next request, and calls are refused.
+- **Contract breach:** the group is switched off automatically. An administrator turns it back on after fixing or removing the offending capability.
 - **Code:** reverting the release leaves the audit table in place, which is harmless and keeps the evidence. Drop `{prefix}rwgc_agent_audit` and the `rwgc_agent_audit_db` option only if Paul approves deleting the audit evidence.
 - No existing table, option or behaviour is changed.
 

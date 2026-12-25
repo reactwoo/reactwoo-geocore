@@ -83,6 +83,15 @@ interface RWGC_Agent_Audit_Store {
 	 * @return void
 	 */
 	public function unlock();
+
+	/**
+	 * Mark rows still pending since before a time as 'unconfirmed' (their
+	 * close-out failed). They stay counted against rate limits.
+	 *
+	 * @param int $before Unix time.
+	 * @return int Rows marked.
+	 */
+	public function mark_stale_pending( $before );
 }
 
 /**
@@ -228,6 +237,20 @@ final class RWGC_Agent_Audit {
 	}
 
 	/**
+	 * Reconcile rows whose close-out failed (RG102-3). Fires an action so the
+	 * site owner can be alerted.
+	 *
+	 * @return int
+	 */
+	public static function reconcile() {
+		$n = self::store()->mark_stale_pending( time() - 15 * 60 );
+		if ( $n > 0 && function_exists( 'do_action' ) ) {
+			do_action( 'reactwoo_agent_audit_unconfirmed', $n );
+		}
+		return $n;
+	}
+
+	/**
 	 * Daily retention purge.
 	 *
 	 * @return int
@@ -242,12 +265,54 @@ final class RWGC_Agent_Audit {
  */
 final class RWGC_Agent_Audit_Wpdb_Store implements RWGC_Agent_Audit_Store {
 
+	/** Lock in use: 'mysql', 'option' or ''. */
+	private $lock_kind = '';
+
 	/**
+	 * Explicit formats (RG102-2): only id and user_id are integers.
+	 *
+	 * @param array<string, mixed> $row Row.
+	 * @return list<string>
+	 */
+	public static function formats( array $row ) {
+		$f = array();
+		foreach ( array_keys( $row ) as $k ) {
+			$f[] = in_array( $k, array( 'id', 'user_id' ), true ) ? '%d' : '%s';
+		}
+		return $f;
+	}
+
+	/**
+	 * MySQL/MariaDB GET_LOCK; where it is not supported (for example the
+	 * SQLite drop-in, RG102-8) an atomic option row with a 30-second expiry.
+	 *
 	 * {@inheritdoc}
 	 */
 	public function lock() {
 		global $wpdb;
-		return '1' === (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 5)', $wpdb->prefix . 'rwgc_agent_write' ) );
+		$got = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 5)', $wpdb->prefix . 'rwgc_agent_write' ) );
+		if ( '1' === (string) $got ) {
+			$this->lock_kind = 'mysql';
+			return true;
+		}
+		if ( '0' === (string) $got ) {
+			return false;
+		}
+		// Unsupported: fall back to add_option, which is an atomic INSERT.
+		$name = 'rwgc_agent_write_lock';
+		if ( add_option( $name, time() + 30, '', 'no' ) ) {
+			$this->lock_kind = 'option';
+			return true;
+		}
+		$until = (int) get_option( $name, 0 );
+		if ( $until > 0 && $until < time() ) {
+			delete_option( $name );
+			if ( add_option( $name, time() + 30, '', 'no' ) ) {
+				$this->lock_kind = 'option';
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -255,7 +320,22 @@ final class RWGC_Agent_Audit_Wpdb_Store implements RWGC_Agent_Audit_Store {
 	 */
 	public function unlock() {
 		global $wpdb;
-		$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $wpdb->prefix . 'rwgc_agent_write' ) );
+		if ( 'mysql' === $this->lock_kind ) {
+			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $wpdb->prefix . 'rwgc_agent_write' ) );
+		} elseif ( 'option' === $this->lock_kind ) {
+			delete_option( 'rwgc_agent_write_lock' );
+		}
+		$this->lock_kind = '';
+	}
+
+	/**
+	 * {@inheritdoc}
+	 */
+	public function mark_stale_pending( $before ) {
+		global $wpdb;
+		$t = self::table();
+		$n = $wpdb->query( $wpdb->prepare( "UPDATE {$t} SET outcome = 'unconfirmed', reason = 'audit_incomplete' WHERE outcome = 'pending' AND created_at_gmt < %s", gmdate( 'Y-m-d H:i:s', (int) $before ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		return false === $n ? 0 : (int) $n;
 	}
 
 	/**
@@ -288,7 +368,7 @@ final class RWGC_Agent_Audit_Wpdb_Store implements RWGC_Agent_Audit_Store {
 	 */
 	public function begin( array $row ) {
 		global $wpdb;
-		$ok = $wpdb->insert( self::table(), $row );
+		$ok = $wpdb->insert( self::table(), $row, self::formats( $row ) );
 		return false === $ok ? 0 : (int) $wpdb->insert_id;
 	}
 
@@ -305,7 +385,8 @@ final class RWGC_Agent_Audit_Wpdb_Store implements RWGC_Agent_Audit_Store {
 		if ( ! empty( $fields['object_id'] ) ) {
 			$data['object_id'] = substr( (string) $fields['object_id'], 0, 191 );
 		}
-		return false !== $wpdb->update( self::table(), $data, array( 'id' => (int) $id, 'outcome' => 'pending' ) );
+		$n = $wpdb->update( self::table(), $data, array( 'id' => (int) $id, 'outcome' => 'pending' ), self::formats( $data ), array( '%d', '%s' ) );
+		return is_int( $n ) && 1 === $n;
 	}
 
 	/**
@@ -314,7 +395,7 @@ final class RWGC_Agent_Audit_Wpdb_Store implements RWGC_Agent_Audit_Store {
 	public function deny( array $row ) {
 		global $wpdb;
 		$row['outcome'] = 'denied';
-		return isset( $wpdb ) && false !== $wpdb->insert( self::table(), $row );
+		return isset( $wpdb ) && false !== $wpdb->insert( self::table(), $row, self::formats( $row ) );
 	}
 
 	/**
@@ -325,9 +406,9 @@ final class RWGC_Agent_Audit_Wpdb_Store implements RWGC_Agent_Audit_Store {
 		$t    = self::table();
 		$from = gmdate( 'Y-m-d H:i:s', (int) $since );
 		if ( null === $agent_id ) {
-			$sql = $wpdb->prepare( "SELECT COUNT(*) FROM {$t} WHERE created_at_gmt >= %s AND outcome IN ('pending','applied')", $from ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			$sql = $wpdb->prepare( "SELECT COUNT(*) FROM {$t} WHERE created_at_gmt >= %s AND outcome IN ('pending','applied','unconfirmed')", $from ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		} else {
-			$sql = $wpdb->prepare( "SELECT COUNT(*) FROM {$t} WHERE agent_id = %s AND created_at_gmt >= %s AND outcome IN ('pending','applied')", (string) $agent_id, $from ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			$sql = $wpdb->prepare( "SELECT COUNT(*) FROM {$t} WHERE agent_id = %s AND created_at_gmt >= %s AND outcome IN ('pending','applied','unconfirmed')", (string) $agent_id, $from ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		}
 		$n = $wpdb->get_var( $sql ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 		return null === $n ? PHP_INT_MAX : (int) $n;
@@ -379,6 +460,21 @@ final class RWGC_Agent_Audit_Memory_Store implements RWGC_Agent_Audit_Store {
 	/**
 	 * {@inheritdoc}
 	 */
+	public function mark_stale_pending( $before ) {
+		$n = 0;
+		foreach ( $this->rows as $i => $r ) {
+			if ( 'pending' === $r['outcome'] && strtotime( $r['created_at_gmt'] . ' UTC' ) < $before ) {
+				$this->rows[ $i ]['outcome'] = 'unconfirmed';
+				$this->rows[ $i ]['reason']  = 'audit_incomplete';
+				++$n;
+			}
+		}
+		return $n;
+	}
+
+	/**
+	 * {@inheritdoc}
+	 */
 	public function available() {
 		return $this->writable;
 	}
@@ -424,7 +520,7 @@ final class RWGC_Agent_Audit_Memory_Store implements RWGC_Agent_Audit_Store {
 	public function count_applied_since( $since, $agent_id ) {
 		$n = 0;
 		foreach ( $this->rows as $r ) {
-			if ( in_array( $r['outcome'], array( 'pending', 'applied' ), true ) && strtotime( $r['created_at_gmt'] . ' UTC' ) >= $since && ( null === $agent_id || $r['agent_id'] === $agent_id ) ) {
+			if ( in_array( $r['outcome'], array( 'pending', 'applied', 'unconfirmed' ), true ) && strtotime( $r['created_at_gmt'] . ' UTC' ) >= $since && ( null === $agent_id || $r['agent_id'] === $agent_id ) ) {
 				++$n;
 			}
 		}
