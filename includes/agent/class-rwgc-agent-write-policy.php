@@ -252,9 +252,10 @@ final class RWGC_Agent_Write_Policy {
 				return 'cloud';
 			}
 		}
+		// R2-6: only an exact 'local' is local. A stored null, empty or other
+		// value counts as Cloud. (A record without the key gets the default.)
 		$conn = RWGC_Cloud_Connection::get();
-		$mode = is_array( $conn ) && isset( $conn['management_mode'] ) ? (string) $conn['management_mode'] : 'local';
-		return 'local' === $mode ? 'local' : 'cloud';
+		return is_array( $conn ) && array_key_exists( 'management_mode', $conn ) && 'local' === $conn['management_mode'] ? 'local' : 'cloud';
 	}
 
 	/**

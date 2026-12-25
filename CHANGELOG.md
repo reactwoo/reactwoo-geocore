@@ -18,7 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - 10 writes a minute per site and 100 a day per agent;
   - a durable, shared audit table that blocks writes when it can't record them, kept 12 months.
 
-  Publication is prevented before any state change. Capabilities only describe a draft. Core alone writes it, with the draft status set explicitly, and never edits a live object. It requires WordPress's own capability for the object rather than broad admin rights. Every write needs an idempotency key, so a retry never changes anything twice. Only ReactWoo Geo plugins may register agent writes. Rollback and switching the group off remain as safety nets.
+  Publication is prevented before any state change, on every path. While an agent write runs, the database refuses any statement that would make a post live: `wp_publish_post()`, direct SQL, new posts whose status would default to published, and SQL that can't be checked. A change to a live status also stops before any publication listener runs. Capability code must sit inside the registering plugin's own folder. Capabilities only describe a draft. Core alone writes it, with the draft status set explicitly, and never edits a live object. It requires WordPress's own capability for the object rather than broad admin rights. Every write needs an idempotency key, so a retry never changes anything twice. Only ReactWoo Geo plugins may register agent writes. Rollback and switching the group off remain as safety nets.
+
+  Write abilities a user may not use are removed once their REST request is authenticated, so application-password users only see their own. Only an exact `local` management mode allows writes.
 
   Cloud audit forwarding waits for the Decision Cloud contract. See `docs/architecture/RG-102-AGENT-WRITE-FOUNDATION.md`.
 

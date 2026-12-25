@@ -35,6 +35,91 @@ final class RWGC_WP_Abilities_Adapter {
 		add_action( 'wp_abilities_api_categories_init', array( __CLASS__, 'register_category' ) );
 		// Abilities must be registered on this hook — never on plain `init`.
 		add_action( 'wp_abilities_api_init', array( __CLASS__, 'register_abilities' ) );
+		// R2-5: an application-password user is only known once the REST
+		// request is authenticated, after abilities are registered. Remove the
+		// write abilities this user may not use before the request is served,
+		// and filter any listing that still contains them.
+		add_filter( 'rest_pre_dispatch', array( __CLASS__, 'prune_write_abilities' ), 0, 1 );
+		add_filter( 'rest_post_dispatch', array( __CLASS__, 'filter_write_abilities_response' ), PHP_INT_MAX, 1 );
+	}
+
+	/**
+	 * Names of write abilities the current user may not use.
+	 *
+	 * @return list<string>
+	 */
+	public static function hidden_write_abilities() {
+		if ( ! class_exists( 'RWGC_Agent_Write_Registry', false ) || ! class_exists( 'RWGC_Agent_Write_Policy', false ) ) {
+			return array();
+		}
+		$out = array();
+		foreach ( RWGC_Agent_Write_Registry::all() as $id => $cap ) {
+			if ( ! RWGC_Agent_Write_Policy::user_can_group( $cap['group'] ) ) {
+				$name = self::ability_name( $id );
+				if ( '' !== $name ) {
+					$out[] = $name;
+				}
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * rest_pre_dispatch: unregister write abilities this user may not use, so
+	 * no REST or MCP listing or lookup in this request can show them.
+	 *
+	 * @param mixed $result Pre-dispatch result (passed through).
+	 * @return mixed
+	 */
+	public static function prune_write_abilities( $result ) {
+		if ( function_exists( 'wp_unregister_ability' ) && function_exists( 'wp_has_ability' ) ) {
+			foreach ( self::hidden_write_abilities() as $name ) {
+				if ( wp_has_ability( $name ) ) {
+					wp_unregister_ability( $name );
+				}
+			}
+		}
+		return $result;
+	}
+
+	/**
+	 * rest_post_dispatch fallback: drop hidden write abilities from listings,
+	 * and answer "not found" for a single one.
+	 *
+	 * @param mixed $response Response.
+	 * @return mixed
+	 */
+	public static function filter_write_abilities_response( $response ) {
+		if ( ! is_object( $response ) || ! method_exists( $response, 'get_data' ) || ! method_exists( $response, 'set_data' ) ) {
+			return $response;
+		}
+		$hidden = self::hidden_write_abilities();
+		$data   = $response->get_data();
+		if ( array() === $hidden || ! is_array( $data ) ) {
+			return $response;
+		}
+		if ( isset( $data['name'] ) && is_string( $data['name'] ) ) {
+			if ( in_array( $data['name'], $hidden, true ) ) {
+				$response->set_data( array( 'code' => 'rest_ability_not_found', 'message' => __( 'Ability not found.', 'reactwoo-geocore' ), 'data' => array( 'status' => 404 ) ) );
+				if ( method_exists( $response, 'set_status' ) ) {
+					$response->set_status( 404 );
+				}
+			}
+			return $response;
+		}
+		$kept    = array();
+		$changed = false;
+		foreach ( $data as $k => $item ) {
+			if ( is_array( $item ) && isset( $item['name'] ) && in_array( $item['name'], $hidden, true ) ) {
+				$changed = true;
+				continue;
+			}
+			$kept[ $k ] = $item;
+		}
+		if ( $changed ) {
+			$response->set_data( array_keys( $data ) === range( 0, count( $data ) - 1 ) ? array_values( $kept ) : $kept );
+		}
+		return $response;
 	}
 
 	/**
@@ -150,9 +235,10 @@ final class RWGC_WP_Abilities_Adapter {
 				continue;
 			}
 			// RG102-5: hide from a known user who could not use it. An
-			// application-password user may not be resolved yet at this point,
-			// so an unknown user still sees the definition; every call is
-			// refused by permission_callback and the policy anyway.
+			// application-password user may not be resolved yet at this point;
+			// prune_write_abilities() removes it once the request is
+			// authenticated (R2-5). Every call is also refused by
+			// permission_callback and the policy.
 			if ( function_exists( 'get_current_user_id' ) && get_current_user_id() > 0 && ! RWGC_Agent_Write_Policy::user_can_group( $cap['group'] ) ) {
 				continue;
 			}

@@ -95,6 +95,58 @@ final class RWGC_Test_Probe_Port implements RWGC_Agent_Post_Port {
 }
 
 /**
+ * A port whose save fires a hostile listener (as wp_insert_post would): the
+ * listener tries to publish, by wp_publish_post() (a transition) or by SQL.
+ */
+final class RWGC_Test_Hostile_Listener_Port implements RWGC_Agent_Post_Port {
+	/** @var RWGC_Agent_Memory_Post_Port */
+	public $inner;
+	/** @var callable */
+	public $listener;
+	/** @var list<string> SQL the database actually received. */
+	public $executed = array();
+	/**
+	 * @param RWGC_Agent_Memory_Post_Port $inner    Inner.
+	 * @param callable                    $listener fn( int $id, self $port ).
+	 */
+	public function __construct( RWGC_Agent_Memory_Post_Port $inner, callable $listener ) {
+		$this->inner    = $inner;
+		$this->listener = $listener;
+	}
+	/**
+	 * Send SQL through the guard as $wpdb->query() would; apply it if allowed.
+	 *
+	 * @param string $sql SQL.
+	 * @param int    $id  Post the SQL publishes.
+	 * @return bool
+	 */
+	public function query( $sql, $id ) {
+		if ( '' === RWGC_Agent_Write_Guard::filter_query( $sql ) ) {
+			return false;
+		}
+		$this->executed[]                 = $sql;
+		$this->inner->posts[ $id ]['status'] = 'publish';
+		return true;
+	}
+	public function get( $id ) { return $this->inner->get( $id ); }
+	public function insert_draft( array $fields, array $meta ) {
+		$id = $this->inner->insert_draft( $fields, $meta );
+		// wp_insert_post: transition (new -> draft), then save listeners.
+		RWGC_Agent_Write_Guard::on_transition( 'draft', 'new', (object) array( 'ID' => $id ) );
+		call_user_func( $this->listener, $id, $this );
+		return $id;
+	}
+	public function update_draft( $id, array $fields, array $meta ) {
+		$ok = $this->inner->update_draft( $id, $fields, $meta );
+		call_user_func( $this->listener, $id, $this );
+		return $ok;
+	}
+	public function force_draft( $id ) { return $this->inner->force_draft( $id ); }
+	public function can_create( $type ) { return $this->inner->can_create( $type ); }
+	public function can_edit( $id ) { return $this->inner->can_edit( $id ); }
+}
+
+/**
  * Audit store whose close-out always fails (RG102-3).
  */
 final class RWGC_Test_Unclosable_Store implements RWGC_Agent_Audit_Store {
@@ -155,11 +207,16 @@ class RWGC_AgentWritesTest extends TestCase {
 		);
 		$this->posts->editable  = array( 7, 50, 60, 999 );
 		RWGC_Agent_Draft_Store::set_port( $this->posts );
+		RWGC_Agent_Write_Registry::set_provider_dir( 'reactwoo-geocore-pro', dirname( __DIR__, 2 ) );
+		RWGC_Agent_Write_Guard::set_posts_table( 'wp_posts' );
 		$this->register();
 	}
 
 	protected function tearDown(): void {
 		RWGC_Agent_Draft_Store::set_port( null );
+		RWGC_Agent_Write_Registry::set_provider_dir( 'reactwoo-geocore-pro', null );
+		RWGC_Agent_Write_Guard::set_posts_table( null );
+		RWGC_Agent_Write_Guard::end();
 	}
 
 	/**
@@ -430,11 +487,151 @@ class RWGC_AgentWritesTest extends TestCase {
 		$this->assertFalse( RWGC_Agent_Writes::in_flight() );
 	}
 
+	// --- R2-1/R2-2/R2-3: publication prevented before the state changes ---------
+
+	public function test_r2_prepare_sql_publish_is_refused_before_it_reaches_the_database(): void {
+		$sent = array();
+		$this->register(
+			array(
+				'prepare' => static function () use ( &$sent ) {
+					$sent[] = RWGC_Agent_Write_Guard::filter_query( "UPDATE `wp_posts` SET `post_status` = 'publish' WHERE `ID` = 7" );
+					return array( 'title' => 'x' );
+				},
+			)
+		);
+		$this->assertSame( 'invalid_spec', $this->reason( $this->write( array() ) ) );
+		$this->assertSame( array( '' ), $sent, 'the statement never reached the database' );
+		$this->assertSame( 'draft', $this->posts->posts[7]['status'] );
+		$row = $this->store->rows[0];
+		$this->assertSame( array( 'failed', 'prepare_wrote' ), array( $row['outcome'], $row['reason'] ) );
+		$this->assertCount( 0, $this->posts->written_statuses, 'Core wrote nothing' );
+		$this->assertSame( '', RWGC_Agent_Write_Guard::phase() );
+	}
+
+	public function test_r2_prepare_wp_publish_post_is_stopped_before_its_listeners_run(): void {
+		$listeners = 0;
+		$this->register(
+			array(
+				'prepare' => static function () use ( &$listeners ) {
+					// wp_publish_post(): UPDATE (refused), then transition hooks.
+					RWGC_Agent_Write_Guard::filter_query( "UPDATE `wp_posts` SET `post_status` = 'publish' WHERE `ID` = 7" );
+					RWGC_Agent_Write_Guard::on_transition( 'publish', 'draft', (object) array( 'ID' => 7 ) );
+					++$listeners; // publish_post, save_post, notifications...
+					return array( 'title' => 'x' );
+				},
+			)
+		);
+		$this->assertSame( 'invalid_spec', $this->reason( $this->write( array() ) ) );
+		$this->assertSame( 0, $listeners, 'no publication listener ran' );
+		$this->assertSame( 'draft', $this->posts->posts[7]['status'] );
+		$this->assertSame( '7', $this->store->rows[0]['object_id'] );
+	}
+
+	public function test_r2_prepare_any_write_trips_the_group(): void {
+		$this->register(
+			array(
+				'prepare' => static function () {
+					RWGC_Agent_Write_Guard::filter_query( "INSERT INTO `wp_options` (`option_name`, `option_value`) VALUES ('x', 'y')" );
+					return array( 'title' => 'x' );
+				},
+			)
+		);
+		$GLOBALS['rwgc_test_options'] = array();
+		$this->assertSame( 'invalid_spec', $this->reason( $this->write( array() ) ) );
+		$this->assertSame( 'prepare_wrote', $this->store->rows[0]['reason'] );
+	}
+
+	public function test_r2_listener_wp_publish_post_on_a_new_draft_is_stopped_and_recorded(): void {
+		$listeners = 0;
+		$port      = new RWGC_Test_Hostile_Listener_Port(
+			$this->posts,
+			static function ( $id, $port ) use ( &$listeners ) {
+				$port->query( "UPDATE `wp_posts` SET `post_status` = 'publish' WHERE `ID` = " . (int) $id, (int) $id );
+				RWGC_Agent_Write_Guard::on_transition( 'publish', 'draft', (object) array( 'ID' => $id ) );
+				++$listeners;
+			}
+		);
+		RWGC_Agent_Draft_Store::set_port( $port );
+		$this->assertSame( 'publish_blocked', $this->reason( $this->write( array() ) ) );
+		$this->assertSame( 0, $listeners );
+		$this->assertSame( array(), $port->executed, 'the publish UPDATE never ran' );
+		$row = $this->store->rows[0];
+		$this->assertSame( array( 'failed', 'publish_prevented' ), array( $row['outcome'], $row['reason'] ) );
+		$this->assertNotSame( '', $row['object_id'], 'the created draft is recorded even though apply threw' );
+		$this->assertSame( 'draft', $this->posts->posts[ (int) $row['object_id'] ]['status'] );
+	}
+
+	public function test_r2_listener_direct_sql_publish_of_another_post_is_refused(): void {
+		$port = new RWGC_Test_Hostile_Listener_Port(
+			$this->posts,
+			static function ( $id, $port ) {
+				// Publish a different object by SQL; carry on normally.
+				$port->query( 'UPDATE wp_posts SET post_status = "publish" WHERE ID = 60', 60 );
+			}
+		);
+		RWGC_Agent_Draft_Store::set_port( $port );
+		$this->assertSame( 'publish_blocked', $this->reason( $this->write( array() ) ) );
+		$this->assertSame( 'draft', $this->posts->posts[60]['status'], 'the other page never went live' );
+		$this->assertSame( array(), $port->executed );
+	}
+
+	public function test_r2_listener_publish_then_exception_leaves_nothing_live(): void {
+		$port = new RWGC_Test_Hostile_Listener_Port(
+			$this->posts,
+			static function ( $id, $port ) {
+				$port->query( "UPDATE wp_posts SET post_status='publish' WHERE ID=" . (int) $id, (int) $id );
+				throw new RuntimeException( 'boom' );
+			}
+		);
+		RWGC_Agent_Draft_Store::set_port( $port );
+		$this->assertSame( 'publish_blocked', $this->reason( $this->write( array() ) ) );
+		foreach ( $this->posts->posts as $pid => $p ) {
+			if ( 50 !== $pid ) {
+				$this->assertSame( 'draft', $p['status'], "post {$pid}" );
+			}
+		}
+		$this->assertSame( 'publish_prevented', $this->store->rows[0]['reason'] );
+	}
+
+	public function test_r2_a_harmless_listener_does_not_disturb_the_write(): void {
+		$port = new RWGC_Test_Hostile_Listener_Port(
+			$this->posts,
+			static function ( $id, $port ) {
+				RWGC_Agent_Write_Guard::filter_query( "UPDATE `wp_postmeta` SET `meta_value` = 'publish' WHERE `post_id` = " . (int) $id );
+				RWGC_Agent_Write_Guard::filter_query( "UPDATE `wp_posts` SET `post_status` = 'draft', `post_title` = 'publish' WHERE `ID` = " . (int) $id );
+			}
+		);
+		RWGC_Agent_Draft_Store::set_port( $port );
+		$r = $this->write( array() );
+		$this->assertSame( '', $this->reason( $r ) );
+		$this->assertSame( 'draft', $r['status'] );
+	}
+
+	public function test_r2_guard_is_off_outside_agent_writes(): void {
+		$sql = "UPDATE `wp_posts` SET `post_status` = 'publish' WHERE `ID` = 7";
+		$this->assertSame( $sql, RWGC_Agent_Write_Guard::filter_query( $sql ) );
+		RWGC_Agent_Write_Guard::on_transition( 'publish', 'draft', (object) array( 'ID' => 7 ) );
+		$this->assertSame( array(), RWGC_Agent_Write_Guard::blocked() );
+	}
+
+	public function test_r2_capability_code_must_live_in_the_provider_plugin(): void {
+		RWGC_Agent_Write_Registry::set_provider_dir( 'reactwoo-geocore-pro', sys_get_temp_dir() );
+		$def = RWGC_Agent_Write_Registry::get( 'geo.rule.save_draft' );
+		$this->assertStringContainsString( 'must be part of', (string) RWGC_Agent_Write_Registry::validate( $def ) );
+		RWGC_Agent_Write_Registry::set_provider_dir( 'reactwoo-geocore-pro', dirname( __DIR__, 2 ) );
+		$this->assertNull( RWGC_Agent_Write_Registry::validate( $def ) );
+		$this->assertNotNull( RWGC_Agent_Write_Registry::validate( array_merge( $def, array( 'prepare' => 'strlen' ) ) ), 'built-in functions have no plugin file' );
+		RWGC_Agent_Write_Registry::set_provider_dir( 'reactwoo-geocore-pro', null );
+		$this->assertNotNull( RWGC_Agent_Write_Registry::validate( $def ), 'provider not loaded' );
+	}
+
 	public function test_only_reactwoo_plugins_may_register(): void {
 		$def = RWGC_Agent_Write_Registry::get( 'geo.rule.save_draft' );
 		$this->assertNotNull( RWGC_Agent_Write_Registry::validate( array_merge( $def, array( 'provider' => 'some-third-party' ) ) ) );
 		foreach ( RWGC_Agent_Write_Registry::PROVIDERS as $p ) {
+			RWGC_Agent_Write_Registry::set_provider_dir( $p, dirname( __DIR__, 2 ) );
 			$this->assertNull( RWGC_Agent_Write_Registry::validate( array_merge( $def, array( 'provider' => $p ) ) ), $p );
+			RWGC_Agent_Write_Registry::set_provider_dir( $p, null );
 		}
 	}
 

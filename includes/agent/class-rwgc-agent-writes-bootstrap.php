@@ -25,6 +25,7 @@ final class RWGC_Agent_Writes_Bootstrap {
 		$dir = dirname( __FILE__ ) . '/';
 		require_once $dir . 'class-rwgc-agent-write-registry.php';
 		require_once $dir . 'class-rwgc-agent-draft-store.php';
+		require_once $dir . 'class-rwgc-agent-write-guard.php';
 		require_once $dir . 'class-rwgc-agent-entitlement-snapshot.php';
 		require_once $dir . 'class-rwgc-agent-audit.php';
 		require_once $dir . 'class-rwgc-agent-write-policy.php';
@@ -41,7 +42,12 @@ final class RWGC_Agent_Writes_Bootstrap {
 		add_action( RWGC_Agent_Audit::PURGE_HOOK, array( 'RWGC_Agent_Audit', 'reconcile' ) );
 		// RG102-1: no post can be saved as live while an agent write runs.
 		add_filter( 'wp_insert_post_data', array( 'RWGC_Agent_Writes', 'guard_post_status' ), PHP_INT_MAX );
-		add_action( 'save_post', array( 'RWGC_Agent_Writes', 'note_saved_post' ), PHP_INT_MAX, 1 );
+		add_action( 'save_post', array( 'RWGC_Agent_Writes', 'note_saved_post' ), PHP_INT_MIN, 1 );
+		// R2-1/R2-2/R2-3: stop publication before the state changes, on every
+		// path ($wpdb SQL, wp_publish_post(), wp_insert_post()), with no
+		// publication listener running.
+		add_filter( 'query', array( 'RWGC_Agent_Write_Guard', 'filter_query' ), PHP_INT_MAX );
+		add_action( 'transition_post_status', array( 'RWGC_Agent_Write_Guard', 'on_transition' ), PHP_INT_MIN, 3 );
 		add_action( 'init', array( __CLASS__, 'schedule' ) );
 		/**
 		 * Satellites register agent write capabilities here.
