@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Admin screens no longer scroll sideways on wide screens.** The ReactWoo admin shell had a -20px right margin with nothing to absorb it, so every shell page was 20px wider than the window from 783px up (Grok, P22-5).
+
 ## [1.9.37] - 2026-12-24
 
 ### Security

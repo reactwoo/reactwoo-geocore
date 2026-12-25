@@ -10,7 +10,10 @@ body.rwgc-app-shell-active #wpbody-content {
 .rwgc-app-shell {
 	--rwgc-shell-nav-bg: var(--rwgc-color-surface-alt, #f7f9fb);
 	--rwgc-shell-accent: var(--rwgc-color-accent, #37b0d2);
-	margin: 0 -20px 0 0;
+	/* P22-5: no negative right margin. #wpcontent has no right padding here,
+	   so -20px pushed the shell 20px past the viewport (horizontal scroll at
+	   1024–1440px). */
+	margin: 0;
 	font-size: 13px;
 	line-height: 1.45;
 	color: #1d2327;
@@ -379,8 +382,3 @@ body.rwgc-admin-sidebar-collapsed #toplevel_page_rwgc-dashboard.wp-menu-open .wp
 	}
 }
 
-@media screen and (max-width: 782px) {
-	.rwgc-app-shell {
-		margin-right: 0;
-	}
-}
