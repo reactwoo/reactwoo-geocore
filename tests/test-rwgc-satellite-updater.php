@@ -334,7 +334,11 @@ if ( ! function_exists( 'download_url' ) ) {
 			'url'     => $url,
 			'timeout' => $timeout,
 		);
-		return '/tmp/reactwoo-update.zip';
+		// Write a real temp file so the updater can hash the downloaded zip.
+		$file = tempnam( sys_get_temp_dir(), 'rwgcupd' );
+		file_put_contents( $file, 'reactwoo update zip bytes' );
+		$GLOBALS['rw_download_paths'][] = $file;
+		return $file;
 	}
 }
 
@@ -500,12 +504,17 @@ rwgc_upd_assert( 'a second save within the hour does not call the API again', rw
 
 $fresh = 'https://downloads.example/reactwoo-geocore.zip?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=600&X-Amz-Signature=fresh';
 $GLOBALS['rw_check_body']['download_url'] = $fresh;
+// 420a D13: downloads fail closed without a valid sha256, so publish the hash of the zip.
+$GLOBALS['rw_check_body']['sha256']       = hash( 'sha256', 'reactwoo update zip bytes' );
 $downloaded = RWGC_Satellite_Updater::filter_upgrader_pre_download( false, $package, null, array() );
 $check_posts = rwgc_upd_posts_matching( '/updates/check' );
 $last_check  = $check_posts[ count( $check_posts ) - 1 ];
 rwgc_upd_assert( 'install performs one fresh check', 2 === count( $check_posts ) );
 rwgc_upd_assert( 'the install-time check times out at 10 seconds', 10 === (int) $last_check['args']['timeout'] );
-rwgc_upd_assert( 'the download uses the fresh signed URL', '/tmp/reactwoo-update.zip' === $downloaded && isset( $GLOBALS['rw_downloads'][0]['url'] ) && $fresh === $GLOBALS['rw_downloads'][0]['url'] && $expired !== $GLOBALS['rw_downloads'][0]['url'] );
+rwgc_upd_assert( 'the download uses the fresh signed URL', is_string( $downloaded ) && is_file( $downloaded ) && isset( $GLOBALS['rw_downloads'][0]['url'] ) && $fresh === $GLOBALS['rw_downloads'][0]['url'] && $expired !== $GLOBALS['rw_downloads'][0]['url'] );
+if ( is_string( $downloaded ) && is_file( $downloaded ) ) {
+	unlink( $downloaded );
+}
 rwgc_upd_assert( 'a foreign package is left for WordPress', false === RWGC_Satellite_Updater::filter_upgrader_pre_download( false, 'https://downloads.wordpress.org/plugin/akismet.zip', null, array() ) );
 
 $GLOBALS['rw_transients'] = array();
