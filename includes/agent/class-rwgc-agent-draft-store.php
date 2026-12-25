@@ -75,6 +75,26 @@ interface RWGC_Agent_Post_Port {
 }
 
 /**
+ * Live-set snapshots (R3 safety net): what is published, scheduled or private.
+ */
+interface RWGC_Agent_Live_Port {
+
+	/**
+	 * @return array{sum:string, ids:array<int,string>} ids: id => "status|fingerprint".
+	 */
+	public function live_snapshot();
+
+	/**
+	 * Put a post back to an earlier status without firing publish hooks.
+	 *
+	 * @param int    $id     Post.
+	 * @param string $status Status.
+	 * @return bool
+	 */
+	public function restore_status( $id, $status );
+}
+
+/**
  * Draft store.
  */
 final class RWGC_Agent_Draft_Store {
@@ -224,7 +244,39 @@ final class RWGC_Agent_Draft_Store {
  * WordPress implementation. Every write passes post_status "draft"
  * explicitly and runs inside RWGC_Agent_Writes' publish guard.
  */
-final class RWGC_Agent_WP_Post_Port implements RWGC_Agent_Post_Port {
+final class RWGC_Agent_WP_Post_Port implements RWGC_Agent_Post_Port, RWGC_Agent_Live_Port {
+
+	/**
+	 * {@inheritdoc}
+	 */
+	public function live_snapshot() {
+		global $wpdb;
+		$ids = array();
+		if ( is_object( $wpdb ) && method_exists( $wpdb, 'get_results' ) ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- core table, constant list.
+			$rows = $wpdb->get_results( "SELECT ID, post_status, MD5(CONCAT_WS('|', post_status, post_modified_gmt, post_name, post_parent, menu_order, post_password, post_type, post_title, post_content, post_excerpt)) AS f FROM {$wpdb->posts} WHERE post_status IN ('publish','future','private') AND post_type <> 'revision'", ARRAY_A );
+			foreach ( (array) $rows as $r ) {
+				$ids[ (int) $r['ID'] ] = $r['post_status'] . '|' . $r['f'];
+			}
+		}
+		ksort( $ids );
+		return array( 'sum' => md5( (string) wp_json_encode( $ids ) ), 'ids' => $ids );
+	}
+
+	/**
+	 * {@inheritdoc}
+	 */
+	public function restore_status( $id, $status ) {
+		global $wpdb;
+		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'update' ) ) {
+			return false;
+		}
+		$n = $wpdb->update( $wpdb->posts, array( 'post_status' => (string) $status ), array( 'ID' => (int) $id ), array( '%s' ), array( '%d' ) );
+		if ( function_exists( 'clean_post_cache' ) ) {
+			clean_post_cache( (int) $id );
+		}
+		return false !== $n;
+	}
 
 	/**
 	 * {@inheritdoc}
@@ -307,7 +359,32 @@ final class RWGC_Agent_WP_Post_Port implements RWGC_Agent_Post_Port {
 /**
  * In-memory implementation (tests).
  */
-final class RWGC_Agent_Memory_Post_Port implements RWGC_Agent_Post_Port {
+final class RWGC_Agent_Memory_Post_Port implements RWGC_Agent_Post_Port, RWGC_Agent_Live_Port {
+
+	/**
+	 * {@inheritdoc}
+	 */
+	public function live_snapshot() {
+		$ids = array();
+		foreach ( $this->posts as $id => $p ) {
+			if ( in_array( $p['status'], array( 'publish', 'future', 'private' ), true ) && 'revision' !== $p['type'] ) {
+				$ids[ (int) $id ] = $p['status'] . '|' . md5( $p['title'] . '|' . $p['content'] . '|' . $p['excerpt'] . '|' . $p['modified'] );
+			}
+		}
+		ksort( $ids );
+		return array( 'sum' => md5( (string) json_encode( $ids ) ), 'ids' => $ids );
+	}
+
+	/**
+	 * {@inheritdoc}
+	 */
+	public function restore_status( $id, $status ) {
+		if ( ! isset( $this->posts[ $id ] ) ) {
+			return false;
+		}
+		$this->posts[ $id ]['status'] = (string) $status;
+		return true;
+	}
 
 	/** @var array<int, array<string, mixed>> */
 	public $posts = array();

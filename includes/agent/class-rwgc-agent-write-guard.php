@@ -20,9 +20,22 @@
  *    listener. That stops wp_publish_post() and wp_insert_post() before any
  *    later publication listener runs (notifications, webhooks, pings).
  *
+ * R3 hardening (Grok 5x):
+ * - Executable comments ("/*!" and "/*M!" forms) are refused in every phase; MySQL
+ *   runs them. `--` is a comment only when followed by whitespace, as in
+ *   MySQL, so `menu_order--1, post_status='publish'` is seen in full.
+ * - During apply the posts and postmeta tables are allowlisted: only the
+ *   statement shapes $wpdb builds for wp_insert_post()/wp_update_post() and
+ *   post meta, and only for Core's own draft (the target, and posts Core's
+ *   write inserted, i.e. the draft and its revisions). No subqueries, joins,
+ *   derived tables or multi-table statements. Other posts can't be changed,
+ *   deleted or given meta (R3-3).
+ * - Mail and outbound HTTP are blocked during agent writes (R3-5).
+ *
  * Every refusal is recorded; the runner treats any as a contract breach.
  * Code that opens its own database connection bypasses $wpdb and is outside
- * this guard; only reviewed first-party code may register capabilities.
+ * this guard; only reviewed first-party code may register capabilities. The
+ * runner adds a live-set fingerprint and a hook snapshot as safety nets.
  *
  * @package ReactWoo_Geo_Core
  */
@@ -46,7 +59,7 @@ final class RWGC_Agent_Write_Guard {
 	const LIVE = array( 'publish', 'future', 'private' );
 
 	/** Literal statuses Core's own draft write may store. */
-	const SAFE = array( 'draft', 'auto-draft', 'inherit', 'pending', 'trash' );
+	const SAFE = array( 'draft', 'auto-draft', 'inherit', 'pending' );
 
 	/** @var string '' | 'prepare' | 'apply' */
 	private static $phase = '';
@@ -57,24 +70,75 @@ final class RWGC_Agent_Write_Guard {
 	/** @var array<int, true> Posts seen in a transition during the phase. */
 	private static $seen = array();
 
+	/** @var array<int, true> Posts Core's own write may change during apply. */
+	private static $allowed = array();
+
+	/** @var bool A posts INSERT was allowed; its id is read on the next call. */
+	private static $pending_insert = false;
+
 	/** @var string|null Posts table, for tests. */
 	private static $table = null;
+
+	/** @var string|null Postmeta table, for tests. */
+	private static $meta_table = null;
+
+	/** @var callable|null fn( string $what, list<int> $ids ): array, for tests. */
+	private static $lookup = null;
+
+	/** @var callable|null fn(): int, for tests. */
+	private static $insert_id = null;
+
+	/** @var array{add:callable, remove:callable}|null Hook functions, for tests. */
+	private static $hook_ops = null;
+
+	/**
+	 * For tests: replace add_filter()/remove_filter() used by hooks_restore().
+	 *
+	 * @param callable|null $add    fn( hook, fn, priority, args ).
+	 * @param callable|null $remove fn( hook, fn, priority ).
+	 * @return void
+	 */
+	public static function set_hook_ops( $add, $remove ) {
+		self::$hook_ops = ( null === $add || null === $remove ) ? null : array( 'add' => $add, 'remove' => $remove );
+	}
 
 	/**
 	 * @param string $phase 'prepare' or 'apply'.
 	 * @return void
 	 */
 	public static function begin( $phase ) {
-		self::$phase   = in_array( $phase, array( 'prepare', 'apply' ), true ) ? $phase : 'prepare';
-		self::$blocked = array();
-		self::$seen    = array();
+		self::$phase          = in_array( $phase, array( 'prepare', 'apply' ), true ) ? $phase : 'prepare';
+		self::$blocked        = array();
+		self::$seen           = array();
+		self::$allowed        = array();
+		self::$pending_insert = false;
 	}
 
 	/**
 	 * @return void
 	 */
 	public static function end() {
+		self::capture_insert();
 		self::$phase = '';
+	}
+
+	/**
+	 * Allow Core's own write to change a post (the update target).
+	 *
+	 * @param int $id Post.
+	 * @return void
+	 */
+	public static function allow( $id ) {
+		if ( (int) $id > 0 ) {
+			self::$allowed[ (int) $id ] = true;
+		}
+	}
+
+	/**
+	 * @return list<int>
+	 */
+	public static function allowed() {
+		return array_keys( self::$allowed );
 	}
 
 	/**
@@ -92,8 +156,19 @@ final class RWGC_Agent_Write_Guard {
 	}
 
 	/**
-	 * Posts that went through a status transition during the phase (includes
-	 * a newly created post whose id the caller never got back).
+	 * Record a refusal made elsewhere (hooks, status filter).
+	 *
+	 * @param string $why Reason.
+	 * @return void
+	 */
+	public static function record( $why ) {
+		if ( '' !== self::$phase ) {
+			self::$blocked[] = (string) $why;
+		}
+	}
+
+	/**
+	 * Posts that went through a status transition during the phase.
 	 *
 	 * @return list<int>
 	 */
@@ -104,11 +179,27 @@ final class RWGC_Agent_Write_Guard {
 	/**
 	 * For tests.
 	 *
+	 * @param string|null   $posts     Posts table.
+	 * @param string|null   $postmeta  Postmeta table.
+	 * @param callable|null $lookup    fn( 'meta_posts'|'revision_parents', list<int> ): array<int,int>.
+	 * @param callable|null $insert_id fn(): int.
+	 * @return void
+	 */
+	public static function set_env( $posts, $postmeta = null, $lookup = null, $insert_id = null ) {
+		self::$table      = null === $posts ? null : (string) $posts;
+		self::$meta_table = null === $postmeta ? null : (string) $postmeta;
+		self::$lookup     = $lookup;
+		self::$insert_id  = $insert_id;
+	}
+
+	/**
+	 * For tests (older name).
+	 *
 	 * @param string|null $table Posts table name.
 	 * @return void
 	 */
 	public static function set_posts_table( $table ) {
-		self::$table = null === $table ? null : (string) $table;
+		self::set_env( $table );
 	}
 
 	/**
@@ -122,8 +213,12 @@ final class RWGC_Agent_Write_Guard {
 		if ( '' === self::$phase || ! is_string( $sql ) ) {
 			return $sql;
 		}
-		$why = self::refusal( $sql, self::$phase, self::posts_table() );
+		self::capture_insert();
+		$why = self::refusal( $sql, self::$phase, self::posts_table(), self::context() );
 		if ( null === $why ) {
+			if ( 'apply' === self::$phase && self::is_posts_insert( $sql ) ) {
+				self::$pending_insert = true;
+			}
 			return $sql;
 		}
 		self::$blocked[] = $why;
@@ -154,14 +249,49 @@ final class RWGC_Agent_Write_Guard {
 	}
 
 	/**
+	 * pre_wp_mail: no mail during an agent write (R3-5).
+	 *
+	 * @param mixed $short Short-circuit value.
+	 * @return mixed
+	 */
+	public static function block_mail( $short ) {
+		if ( '' === self::$phase ) {
+			return $short;
+		}
+		self::$blocked[] = 'mail';
+		return false;
+	}
+
+	/**
+	 * pre_http_request: no outbound HTTP during an agent write (R3-5).
+	 *
+	 * @param mixed $pre Short-circuit value.
+	 * @return mixed
+	 */
+	public static function block_http( $pre ) {
+		if ( '' === self::$phase ) {
+			return $pre;
+		}
+		self::$blocked[] = 'http';
+		// Never false: false means "carry on with the request".
+		return class_exists( 'WP_Error' ) ? new WP_Error( 'rwgc_agent_write_no_http', 'Outbound requests are not allowed during an agent write.' ) : array(
+			'headers'  => array(),
+			'body'     => '',
+			'response' => array( 'code' => 403, 'message' => 'Forbidden' ),
+			'cookies'  => array(),
+		);
+	}
+
+	/**
 	 * Why a statement must be refused in a phase, or null to allow it.
 	 *
-	 * @param string $sql   SQL.
-	 * @param string $phase 'prepare' or 'apply'.
-	 * @param string $posts Posts table.
+	 * @param string               $sql   SQL.
+	 * @param string               $phase 'prepare' or 'apply'.
+	 * @param string               $posts Posts table.
+	 * @param array<string, mixed> $ctx   postmeta (table), allowed (list<int>), lookup (callable).
 	 * @return string|null
 	 */
-	public static function refusal( $sql, $phase, $posts ) {
+	public static function refusal( $sql, $phase, $posts, array $ctx = array() ) {
 		$parsed = self::skeleton( (string) $sql );
 		if ( null === $parsed ) {
 			return 'unparseable';
@@ -181,56 +311,201 @@ final class RWGC_Agent_Write_Guard {
 		if ( ! in_array( $verb, array( 'insert', 'update', 'delete', 'replace' ), true ) ) {
 			return 'unchecked_' . ( '' === $verb ? 'statement' : $verb );
 		}
-		$table = strtolower( trim( (string) $posts, '`' ) );
-		if ( '' === $table || ! preg_match( '/(^|[^a-z0-9_$])' . preg_quote( $table, '/' ) . '([^a-z0-9_$]|$)/', $sk ) ) {
+		$posts    = strtolower( trim( (string) $posts, '`' ) );
+		$postmeta = strtolower( trim( (string) ( $ctx['postmeta'] ?? '' ), '`' ) );
+		$hit      = static function ( $table ) use ( $sk ) {
+			return '' !== $table && preg_match( '/(^|[^a-z0-9_$])' . preg_quote( $table, '/' ) . '([^a-z0-9_$]|$)/', $sk );
+		};
+		$on_posts = $hit( $posts );
+		$on_meta  = $hit( $postmeta );
+		if ( ! $on_posts && ! $on_meta ) {
+			return null;
+		}
+		if ( $on_posts && $on_meta ) {
+			return 'multi_table';
+		}
+		$allowed = array_map( 'intval', (array) ( $ctx['allowed'] ?? array() ) );
+		$lookup  = $ctx['lookup'] ?? null;
+		return $on_posts
+			? self::posts_refusal( $sk, $lits, $verb, $posts, $allowed, $lookup )
+			: self::meta_refusal( $sk, $lits, $verb, $postmeta, $allowed, $lookup );
+	}
+
+	/**
+	 * Allowlisted posts-table writes during apply.
+	 *
+	 * @param string             $sk      Skeleton.
+	 * @param array<int, string> $lits    Literals.
+	 * @param string             $verb    Verb.
+	 * @param string             $t       Posts table.
+	 * @param list<int>          $allowed Allowed ids.
+	 * @param callable|null      $lookup  Lookup.
+	 * @return string|null
+	 */
+	private static function posts_refusal( $sk, array $lits, $verb, $t, array $allowed, $lookup ) {
+		$tq = preg_quote( $t, '/' );
+		if ( 'update' === $verb ) {
+			// UPDATE posts SET col = literal, ... WHERE ID = n  (what $wpdb->update builds).
+			if ( ! preg_match( '/^update ' . $tq . ' set (.+) where id = (\S+)$/', $sk, $m ) ) {
+				return 'posts_update_shape';
+			}
+			$assigns = self::assignments( $m[1] );
+			$id      = self::int_value( $m[2], $lits );
+			if ( null === $assigns || null === $id ) {
+				return 'posts_update_shape';
+			}
+			if ( ! in_array( $id, $allowed, true ) ) {
+				return 'posts_update_other';
+			}
+			if ( isset( $assigns['post_status'] ) && ! self::safe_literal( $assigns['post_status'], $lits ) ) {
+				return 'posts_update_status';
+			}
 			return null;
 		}
 		if ( 'delete' === $verb ) {
-			return null;
-		}
-		if ( 'update' === $verb ) {
-			$set = preg_split( '/\bwhere\b/', $sk, 2 )[0];
-			if ( ! preg_match_all( '/post_status\s*=\s*([^\s,]+)/', $set, $mm ) ) {
-				return null;
+			// Only revisions of Core's own draft (revision limit pruning).
+			if ( ! preg_match( '/^delete from ' . $tq . ' where id = (\S+)$/', $sk, $m ) || null === ( $id = self::int_value( $m[1], $lits ) ) ) {
+				return 'posts_delete_shape';
 			}
-			foreach ( $mm[1] as $value ) {
-				if ( ! self::safe_literal( $value, $lits ) ) {
-					return 'posts_update_status';
-				}
+			$parents = is_callable( $lookup ) ? (array) call_user_func( $lookup, 'revision_parents', array( $id ) ) : array();
+			return isset( $parents[ $id ] ) && in_array( (int) $parents[ $id ], $allowed, true ) ? null : 'posts_delete_other';
+		}
+		if ( 'replace' === $verb ) {
+			return 'posts_replace';
+		}
+		// INSERT INTO posts (cols) VALUES (row): a new draft or revision.
+		if ( ! preg_match( '/^insert into ' . $tq . ' \(([^()]*)\) values \(([^()]*)\)$/', $sk, $m ) ) {
+			return 'posts_insert_shape';
+		}
+		$cols = array_map( 'trim', explode( ',', $m[1] ) );
+		$vals = array_map( 'trim', explode( ',', $m[2] ) );
+		if ( count( $cols ) !== count( $vals ) ) {
+			return 'posts_insert_shape';
+		}
+		foreach ( $vals as $v ) {
+			if ( ! self::is_literal( $v ) ) {
+				return 'posts_insert_shape';
 			}
-			return null;
 		}
-		// INSERT / REPLACE into a statement mentioning the posts table.
-		if ( preg_match( '/\bselect\b|\bon duplicate key\b/', $sk ) ) {
-			return 'posts_insert_unchecked';
-		}
-		if ( preg_match( '/^\s*(insert|replace)\s+(?:ignore\s+)?(?:into\s+)?\S+\s+set\s+(.*)$/s', $sk, $s ) ) {
-			if ( ! preg_match_all( '/post_status\s*=\s*([^\s,]+)/', $s[2], $mm ) ) {
-				return 'posts_insert_default_status';
-			}
-			foreach ( $mm[1] as $value ) {
-				if ( ! self::safe_literal( $value, $lits ) ) {
-					return 'posts_insert_status';
-				}
-			}
-			return null;
-		}
-		if ( ! preg_match( '/^\s*(?:insert|replace)\s+(?:ignore\s+)?(?:into\s+)?\S+\s*\(([^()]*)\)\s*values?\s*(.*)$/s', $sk, $s ) ) {
-			return 'posts_insert_unchecked';
-		}
-		$cols = array_map( 'trim', explode( ',', $s[1] ) );
-		$at   = array_search( 'post_status', $cols, true );
+		$at = array_search( 'post_status', $cols, true );
 		if ( false === $at ) {
 			return 'posts_insert_default_status';
 		}
-		if ( ! preg_match_all( '/\(([^()]*)\)/', $s[2], $rows ) || '' !== trim( preg_replace( '/\(([^()]*)\)|,/', '', $s[2] ) ) ) {
-			return 'posts_insert_unchecked';
-		}
-		foreach ( $rows[1] as $row ) {
-			$vals = array_map( 'trim', explode( ',', $row ) );
-			if ( count( $vals ) !== count( $cols ) || ! self::safe_literal( $vals[ $at ], $lits ) ) {
-				return 'posts_insert_status';
+		return self::safe_literal( $vals[ $at ], $lits ) ? null : 'posts_insert_status';
+	}
+
+	/**
+	 * Allowlisted postmeta writes during apply: only for allowed posts.
+	 *
+	 * @param string             $sk      Skeleton.
+	 * @param array<int, string> $lits    Literals.
+	 * @param string             $verb    Verb.
+	 * @param string             $t       Postmeta table.
+	 * @param list<int>          $allowed Allowed ids.
+	 * @param callable|null      $lookup  Lookup.
+	 * @return string|null
+	 */
+	private static function meta_refusal( $sk, array $lits, $verb, $t, array $allowed, $lookup ) {
+		$tq  = preg_quote( $t, '/' );
+		$ids = null;
+		if ( 'insert' === $verb && preg_match( '/^insert into ' . $tq . ' \(([^()]*)\) values \(([^()]*)\)$/', $sk, $m ) ) {
+			$cols = array_map( 'trim', explode( ',', $m[1] ) );
+			$vals = array_map( 'trim', explode( ',', $m[2] ) );
+			$at   = array_search( 'post_id', $cols, true );
+			$all  = count( $cols ) === count( $vals ) && array() === array_filter( $vals, static function ( $v ) { return ! self::is_literal( $v ); } );
+			if ( $all && false !== $at && null !== ( $id = self::int_value( $vals[ $at ], $lits ) ) ) {
+				$ids = array( $id );
 			}
+		} elseif ( 'update' === $verb && preg_match( '/^update ' . $tq . ' set (.+) where (.+)$/', $sk, $m ) && null !== self::assignments( $m[1] ) ) {
+			if ( preg_match( '/^post_id = (\S+)(?: and meta_key = \?\d+)?$/', $m[2], $w ) || preg_match( '/^meta_key = \?\d+ and post_id = (\S+)$/', $m[2], $w ) ) {
+				$id  = self::int_value( $w[1], $lits );
+				$ids = null === $id ? null : array( $id );
+			} elseif ( preg_match( '/^meta_id = (\S+)$/', $m[2], $w ) && null !== ( $mid = self::int_value( $w[1], $lits ) ) ) {
+				$ids = self::meta_posts( array( $mid ), $lookup );
+			}
+		} elseif ( 'delete' === $verb && preg_match( '/^delete from ' . $tq . ' where meta_id in ?\(([^()]*)\)$/', $sk, $m ) ) {
+			$mids = array();
+			foreach ( array_map( 'trim', explode( ',', $m[1] ) ) as $v ) {
+				$n = self::int_value( $v, $lits );
+				if ( null === $n ) {
+					return 'meta_delete_shape';
+				}
+				$mids[] = $n;
+			}
+			$ids = self::meta_posts( $mids, $lookup );
+		}
+		if ( null === $ids ) {
+			return 'meta_' . $verb . '_shape';
+		}
+		foreach ( $ids as $id ) {
+			if ( ! in_array( (int) $id, $allowed, true ) ) {
+				return 'meta_other';
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Posts owning meta rows (null when unknown).
+	 *
+	 * @param list<int>     $mids   Meta ids.
+	 * @param callable|null $lookup Lookup.
+	 * @return list<int>|null
+	 */
+	private static function meta_posts( array $mids, $lookup ) {
+		if ( ! is_callable( $lookup ) ) {
+			return null;
+		}
+		$map = (array) call_user_func( $lookup, 'meta_posts', $mids );
+		$out = array();
+		foreach ( $mids as $mid ) {
+			if ( ! isset( $map[ $mid ] ) ) {
+				return null;
+			}
+			$out[] = (int) $map[ $mid ];
+		}
+		return $out;
+	}
+
+	/**
+	 * `col = literal, ...` with literal values only; null otherwise.
+	 *
+	 * @param string $set SET part of a skeleton.
+	 * @return array<string, string>|null
+	 */
+	private static function assignments( $set ) {
+		$out = array();
+		foreach ( explode( ',', $set ) as $part ) {
+			if ( ! preg_match( '/^\s*([a-z0-9_]+)\s*=\s*(\S+)\s*$/', $part, $m ) || ! self::is_literal( $m[2] ) ) {
+				return null;
+			}
+			$out[ $m[1] ] = $m[2];
+		}
+		return array() === $out ? null : $out;
+	}
+
+	/**
+	 * @param string $v Skeleton token.
+	 * @return bool
+	 */
+	private static function is_literal( $v ) {
+		return (bool) preg_match( '/^(\?\d+|-?\d+(\.\d+)?|null)$/', trim( (string) $v ) );
+	}
+
+	/**
+	 * Integer from a skeleton token (number or quoted digits).
+	 *
+	 * @param string             $v    Token.
+	 * @param array<int, string> $lits Literals.
+	 * @return int|null
+	 */
+	private static function int_value( $v, array $lits ) {
+		$v = trim( (string) $v );
+		if ( preg_match( '/^\d+$/', $v ) ) {
+			return (int) $v;
+		}
+		if ( preg_match( '/^\?(\d+)$/', $v, $m ) && isset( $lits[ (int) $m[1] ] ) && preg_match( '/^\d+$/', $lits[ (int) $m[1] ] ) ) {
+			return (int) $lits[ (int) $m[1] ];
 		}
 		return null;
 	}
@@ -251,8 +526,10 @@ final class RWGC_Agent_Write_Guard {
 
 	/**
 	 * Lower-cased statement with every string literal replaced by ?N,
-	 * identifier quotes and comments removed. Null when it cannot be read
-	 * safely (unterminated quote or comment).
+	 * identifier quotes and ordinary comments removed. Null when it cannot be
+	 * read safely: unterminated quote or comment, an executable comment
+	 * (MySQL and MariaDB run "/*! ... *\/" and "/*M! ... *\/"), or more than
+	 * one statement.
 	 *
 	 * @param string $sql SQL.
 	 * @return array{0:string, 1:array<int, string>}|null
@@ -301,6 +578,10 @@ final class RWGC_Agent_Write_Guard {
 				continue;
 			}
 			if ( '/' === $c && $i + 1 < $len && '*' === $sql[ $i + 1 ] ) {
+				$rest = substr( $sql, $i + 2, 2 );
+				if ( '' !== $rest && ( '!' === $rest[0] || 0 === strncasecmp( $rest, 'm!', 2 ) ) ) {
+					return null; // Executable comment.
+				}
 				$end = strpos( $sql, '*/', $i + 2 );
 				if ( false === $end ) {
 					return null;
@@ -309,7 +590,10 @@ final class RWGC_Agent_Write_Guard {
 				$i    = $end + 1;
 				continue;
 			}
-			if ( '#' === $c || ( '-' === $c && $i + 1 < $len && '-' === $sql[ $i + 1 ] ) ) {
+			// "--" starts a comment only when followed by whitespace, a control
+			// character or the end (MySQL); "x--1" is arithmetic.
+			$dash = '-' === $c && $i + 1 < $len && '-' === $sql[ $i + 1 ] && ( $i + 2 >= $len || ord( $sql[ $i + 2 ] ) <= 32 );
+			if ( '#' === $c || $dash ) {
 				$end  = strpos( $sql, "\n", $i );
 				$out .= ' ';
 				$i    = false === $end ? $len : $end;
@@ -320,7 +604,141 @@ final class RWGC_Agent_Write_Guard {
 		if ( false !== strpos( $out, ';' ) && '' !== trim( substr( $out, strpos( $out, ';' ) + 1 ) ) ) {
 			return null; // More than one statement.
 		}
-		return array( strtolower( preg_replace( '/\s+/', ' ', trim( str_replace( ';', ' ', $out ) ) ) ), $lits );
+		$out = strtolower( preg_replace( '/\s+/', ' ', trim( str_replace( ';', ' ', $out ) ) ) );
+		// Normalise spacing around punctuation so shapes can be matched exactly.
+		$out = preg_replace( '/\s*([(),=])\s*/', ' $1 ', $out );
+		$out = preg_replace( '/\s+/', ' ', trim( $out ) );
+		$out = str_replace( array( '( ', ' )' ), array( '(', ')' ), $out );
+		$out = str_replace( ' ,', ',', $out );
+		return array( $out, $lits );
+	}
+
+	/**
+	 * Read the id of an allowed posts INSERT once it has run.
+	 *
+	 * @return void
+	 */
+	private static function capture_insert() {
+		if ( ! self::$pending_insert ) {
+			return;
+		}
+		self::$pending_insert = false;
+		if ( is_callable( self::$insert_id ) ) {
+			$id = (int) call_user_func( self::$insert_id );
+		} else {
+			global $wpdb;
+			$id = is_object( $wpdb ) && isset( $wpdb->insert_id ) ? (int) $wpdb->insert_id : 0;
+		}
+		self::allow( $id );
+	}
+
+	/**
+	 * @param string $sql SQL.
+	 * @return bool
+	 */
+	private static function is_posts_insert( $sql ) {
+		$p = self::skeleton( (string) $sql );
+		$t = strtolower( trim( self::posts_table(), '`' ) );
+		return null !== $p && '' !== $t && 0 === strpos( $p[0], 'insert into ' . $t . ' (' );
+	}
+
+	/**
+	 * @return array<string, mixed>
+	 */
+	private static function context() {
+		return array(
+			'postmeta' => self::meta_table(),
+			'allowed'  => array_keys( self::$allowed ),
+			'lookup'   => null !== self::$lookup ? self::$lookup : array( __CLASS__, 'db_lookup' ),
+		);
+	}
+
+	/**
+	 * Database lookups for the allowlist (reads only, so allowed by the guard).
+	 *
+	 * @param string    $what 'meta_posts' or 'revision_parents'.
+	 * @param list<int> $ids  Ids.
+	 * @return array<int, int>
+	 */
+	public static function db_lookup( $what, array $ids ) {
+		global $wpdb;
+		$ids = array_values( array_filter( array_map( 'intval', $ids ) ) );
+		if ( ! is_object( $wpdb ) || array() === $ids || ! method_exists( $wpdb, 'get_results' ) ) {
+			return array();
+		}
+		$in  = implode( ',', $ids );
+		$out = array();
+		if ( 'meta_posts' === $what ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- integer list.
+			foreach ( (array) $wpdb->get_results( "SELECT meta_id, post_id FROM {$wpdb->postmeta} WHERE meta_id IN ({$in})", ARRAY_A ) as $r ) {
+				$out[ (int) $r['meta_id'] ] = (int) $r['post_id'];
+			}
+		} elseif ( 'revision_parents' === $what ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- integer list.
+			foreach ( (array) $wpdb->get_results( "SELECT ID, post_parent FROM {$wpdb->posts} WHERE ID IN ({$in}) AND post_type = 'revision'", ARRAY_A ) as $r ) {
+				$out[ (int) $r['ID'] ] = (int) $r['post_parent'];
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Hook snapshot (R3-2): every callback on every hook.
+	 *
+	 * @return array<string, array<string, array<int|string, mixed>>> hook => "priority|idx" => callable.
+	 */
+	public static function hooks_snapshot() {
+		global $wp_filter;
+		$out = array();
+		foreach ( is_array( $wp_filter ) ? $wp_filter : array() as $hook => $obj ) {
+			$cbs = is_object( $obj ) && isset( $obj->callbacks ) ? $obj->callbacks : ( is_array( $obj ) ? $obj : array() );
+			foreach ( (array) $cbs as $prio => $list ) {
+				foreach ( (array) $list as $idx => $cb ) {
+					$out[ (string) $hook ][ $prio . '|' . $idx ] = array(
+						'function'      => is_array( $cb ) && array_key_exists( 'function', $cb ) ? $cb['function'] : $cb,
+						'priority'      => $prio,
+						'accepted_args' => is_array( $cb ) && isset( $cb['accepted_args'] ) ? (int) $cb['accepted_args'] : 1,
+					);
+				}
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Undo hook changes made since a snapshot. Returns what changed.
+	 *
+	 * @param array<string, array<string, array<string, mixed>>> $before Snapshot.
+	 * @return list<string>
+	 */
+	public static function hooks_restore( array $before ) {
+		$after   = self::hooks_snapshot();
+		$changes = array();
+		foreach ( $after as $hook => $cbs ) {
+			foreach ( $cbs as $k => $cb ) {
+				if ( ! isset( $before[ $hook ][ $k ] ) ) {
+					$changes[] = 'added:' . $hook;
+					if ( null !== self::$hook_ops ) {
+						call_user_func( self::$hook_ops['remove'], $hook, $cb['function'], $cb['priority'] );
+					} elseif ( function_exists( 'remove_filter' ) ) {
+						remove_filter( $hook, $cb['function'], $cb['priority'] );
+					}
+				}
+			}
+		}
+		foreach ( $before as $hook => $cbs ) {
+			foreach ( $cbs as $k => $cb ) {
+				if ( ! isset( $after[ $hook ][ $k ] ) ) {
+					$changes[] = 'removed:' . $hook;
+					if ( null !== self::$hook_ops ) {
+						call_user_func( self::$hook_ops['add'], $hook, $cb['function'], $cb['priority'], $cb['accepted_args'] );
+					} elseif ( function_exists( 'add_filter' ) ) {
+						add_filter( $hook, $cb['function'], $cb['priority'], $cb['accepted_args'] );
+					}
+				}
+			}
+		}
+		return $changes;
 	}
 
 	/**
@@ -332,5 +750,19 @@ final class RWGC_Agent_Write_Guard {
 		}
 		global $wpdb;
 		return is_object( $wpdb ) && isset( $wpdb->posts ) ? (string) $wpdb->posts : '';
+	}
+
+	/**
+	 * @return string
+	 */
+	private static function meta_table() {
+		if ( null !== self::$meta_table ) {
+			return self::$meta_table;
+		}
+		if ( null !== self::$table ) {
+			return '';
+		}
+		global $wpdb;
+		return is_object( $wpdb ) && isset( $wpdb->postmeta ) ? (string) $wpdb->postmeta : '';
 	}
 }

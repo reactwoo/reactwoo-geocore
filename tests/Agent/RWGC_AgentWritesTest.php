@@ -98,13 +98,15 @@ final class RWGC_Test_Probe_Port implements RWGC_Agent_Post_Port {
  * A port whose save fires a hostile listener (as wp_insert_post would): the
  * listener tries to publish, by wp_publish_post() (a transition) or by SQL.
  */
-final class RWGC_Test_Hostile_Listener_Port implements RWGC_Agent_Post_Port {
+final class RWGC_Test_Hostile_Listener_Port implements RWGC_Agent_Post_Port, RWGC_Agent_Live_Port {
 	/** @var RWGC_Agent_Memory_Post_Port */
 	public $inner;
 	/** @var callable */
 	public $listener;
 	/** @var list<string> SQL the database actually received. */
 	public $executed = array();
+	/** @var list<string> What the guard returned for hostile statements. */
+	public $sent = array();
 	/**
 	 * @param RWGC_Agent_Memory_Post_Port $inner    Inner.
 	 * @param callable                    $listener fn( int $id, self $port ).
@@ -131,7 +133,10 @@ final class RWGC_Test_Hostile_Listener_Port implements RWGC_Agent_Post_Port {
 	public function get( $id ) { return $this->inner->get( $id ); }
 	public function insert_draft( array $fields, array $meta ) {
 		$id = $this->inner->insert_draft( $fields, $meta );
-		// wp_insert_post: transition (new -> draft), then save listeners.
+		// wp_insert_post: the INSERT goes through $wpdb (the guard learns the
+		// new id from insert_id), then transition (new -> draft), then save listeners.
+		$GLOBALS['rwgc_test_insert_id'] = $id;
+		RWGC_Agent_Write_Guard::filter_query( "INSERT INTO `wp_posts` (`post_title`, `post_status`, `post_type`) VALUES ('x', 'draft', 'rwgc_visibility_rule')" );
 		RWGC_Agent_Write_Guard::on_transition( 'draft', 'new', (object) array( 'ID' => $id ) );
 		call_user_func( $this->listener, $id, $this );
 		return $id;
@@ -144,6 +149,8 @@ final class RWGC_Test_Hostile_Listener_Port implements RWGC_Agent_Post_Port {
 	public function force_draft( $id ) { return $this->inner->force_draft( $id ); }
 	public function can_create( $type ) { return $this->inner->can_create( $type ); }
 	public function can_edit( $id ) { return $this->inner->can_edit( $id ); }
+	public function live_snapshot() { return $this->inner->live_snapshot(); }
+	public function restore_status( $id, $status ) { return $this->inner->restore_status( $id, $status ); }
 }
 
 /**
@@ -163,6 +170,7 @@ final class RWGC_Test_Unclosable_Store implements RWGC_Agent_Audit_Store {
 	public function unlock() {}
 	public function mark_stale_pending( $before ) { return $this->inner->mark_stale_pending( $before ); }
 	public function find_by_idempotency( $agent_id, $key ) { return $this->inner->find_by_idempotency( $agent_id, $key ); }
+	public function note_object( $id, $object_id ) { return $this->inner->note_object( $id, $object_id ); }
 }
 
 /**
@@ -208,14 +216,23 @@ class RWGC_AgentWritesTest extends TestCase {
 		$this->posts->editable  = array( 7, 50, 60, 999 );
 		RWGC_Agent_Draft_Store::set_port( $this->posts );
 		RWGC_Agent_Write_Registry::set_provider_dir( 'reactwoo-geocore-pro', dirname( __DIR__, 2 ) );
-		RWGC_Agent_Write_Guard::set_posts_table( 'wp_posts' );
+		RWGC_Agent_Write_Guard::set_env(
+			'wp_posts',
+			'wp_postmeta',
+			static function () {
+				return array();
+			},
+			static function () {
+				return (int) ( $GLOBALS['rwgc_test_insert_id'] ?? 0 );
+			}
+		);
 		$this->register();
 	}
 
 	protected function tearDown(): void {
 		RWGC_Agent_Draft_Store::set_port( null );
 		RWGC_Agent_Write_Registry::set_provider_dir( 'reactwoo-geocore-pro', null );
-		RWGC_Agent_Write_Guard::set_posts_table( null );
+		RWGC_Agent_Write_Guard::set_env( null );
 		RWGC_Agent_Write_Guard::end();
 	}
 
@@ -608,10 +625,125 @@ class RWGC_AgentWritesTest extends TestCase {
 	}
 
 	public function test_r2_guard_is_off_outside_agent_writes(): void {
-		$sql = "UPDATE `wp_posts` SET `post_status` = 'publish' WHERE `ID` = 7";
+		RWGC_Agent_Write_Guard::end();
+		$before = RWGC_Agent_Write_Guard::blocked();
+		$sql    = "UPDATE `wp_posts` SET `post_status` = 'publish' WHERE `ID` = 7";
 		$this->assertSame( $sql, RWGC_Agent_Write_Guard::filter_query( $sql ) );
 		RWGC_Agent_Write_Guard::on_transition( 'publish', 'draft', (object) array( 'ID' => 7 ) );
-		$this->assertSame( array(), RWGC_Agent_Write_Guard::blocked() );
+		$this->assertSame( $before, RWGC_Agent_Write_Guard::blocked(), 'nothing recorded outside a write' );
+		$this->assertTrue( RWGC_Agent_Write_Guard::block_http( false ) === false && RWGC_Agent_Write_Guard::block_mail( null ) === null, 'mail and HTTP untouched outside a write' );
+	}
+
+	// --- R3 (Grok 5x) -------------------------------------------------------
+
+	public function test_r3_2_prepare_registering_deferred_work_is_undone_and_trips(): void {
+		$GLOBALS['wp_filter'] = array();
+		$removed              = array();
+		RWGC_Agent_Write_Guard::set_hook_ops(
+			static function () {},
+			static function ( $hook ) use ( &$removed ) {
+				$removed[] = $hook;
+				unset( $GLOBALS['wp_filter'][ $hook ] );
+			}
+		);
+		$this->register(
+			array(
+				'prepare' => static function () {
+					// add_action( 'shutdown', fn() => wp_publish_post( 60 ) ), no SQL.
+					$GLOBALS['wp_filter']['shutdown'] = (object) array( 'callbacks' => array( 10 => array( 'x' => array( 'function' => 'strrev', 'accepted_args' => 1 ) ) ) );
+					return array( 'title' => 'x' );
+				},
+			)
+		);
+		$this->assertSame( 'invalid_spec', $this->reason( $this->write( array() ) ) );
+		$this->assertSame( array( 'shutdown' ), $removed, 'the deferred callback was removed before the response' );
+		$this->assertSame( array( 'failed', 'prepare_wrote' ), array( $this->store->rows[0]['outcome'], $this->store->rows[0]['reason'] ) );
+		$this->assertCount( 0, $this->posts->written_statuses );
+		RWGC_Agent_Write_Guard::set_hook_ops( null, null );
+		unset( $GLOBALS['wp_filter'] );
+	}
+
+	public function test_r3_3_listener_cannot_change_delete_or_add_meta_to_another_post(): void {
+		foreach ( array(
+			"UPDATE `wp_posts` SET `post_content` = 'QA3 HACKED' WHERE `ID` = 50",
+			'DELETE FROM wp_posts WHERE ID=50',
+			"INSERT INTO `wp_postmeta` (`post_id`, `meta_key`, `meta_value`) VALUES (50, 'x', 'y')",
+		) as $sql ) {
+			$this->setUp();
+			$port = new RWGC_Test_Hostile_Listener_Port(
+				$this->posts,
+				static function ( $id, $port ) use ( $sql ) {
+					$port->sent[] = RWGC_Agent_Write_Guard::filter_query( $sql );
+				}
+			);
+			RWGC_Agent_Draft_Store::set_port( $port );
+			$this->assertSame( 'publish_blocked', $this->reason( $this->write( array() ) ), $sql );
+			$this->assertSame( array( '' ), $port->sent, "refused before the database: {$sql}" );
+			$this->assertSame( 'publish', $this->posts->posts[50]['status'] );
+		}
+	}
+
+	public function test_r3_4_listener_updating_a_live_post_is_refused_not_taken_offline(): void {
+		$port = new RWGC_Test_Hostile_Listener_Port(
+			$this->posts,
+			static function () {
+				// wp_update_post( array( 'ID' => 50, 'post_content' => 'x' ) ) reaches wp_insert_post_data.
+				RWGC_Agent_Writes::guard_post_status( array( 'post_status' => 'publish', 'post_content' => 'x' ), array( 'ID' => 50 ) );
+			}
+		);
+		RWGC_Agent_Draft_Store::set_port( $port );
+		$this->assertSame( 'publish_blocked', $this->reason( $this->write( array() ) ) );
+		$this->assertSame( 'publish', $this->posts->posts[50]['status'], 'the live page stays live' );
+		$this->assertSame( '', $this->posts->posts[50]['content'], 'and unchanged' );
+	}
+
+	public function test_r3_4_live_post_trashed_behind_the_guard_gets_its_status_back(): void {
+		$port = new RWGC_Test_Hostile_Listener_Port(
+			$this->posts,
+			static function ( $id, $port ) {
+				$port->inner->posts[50]['status'] = 'trash'; // A path the guard can't see.
+			}
+		);
+		RWGC_Agent_Draft_Store::set_port( $port );
+		$this->assertSame( 'publish_blocked', $this->reason( $this->write( array() ) ) );
+		$this->assertSame( 'publish', $this->posts->posts[50]['status'], 'restored to publish, not draft' );
+		$this->assertSame( 'publish_prevented', $this->store->rows[0]['reason'] );
+	}
+
+	public function test_live_set_catches_a_publish_the_guard_cannot_see(): void {
+		$port = new RWGC_Test_Hostile_Listener_Port(
+			$this->posts,
+			static function ( $id, $port ) {
+				$port->inner->posts[60]['status'] = 'publish'; // e.g. its own database connection.
+			}
+		);
+		RWGC_Agent_Draft_Store::set_port( $port );
+		$this->assertSame( 'publish_blocked', $this->reason( $this->write( array() ) ) );
+		$this->assertSame( 'draft', $this->posts->posts[60]['status'], 'newly live post put back' );
+	}
+
+	public function test_r3_4_revisions_are_not_force_drafted(): void {
+		$port = new RWGC_Test_Hostile_Listener_Port(
+			$this->posts,
+			static function ( $id, $port ) {
+				$port->inner->posts[ $id + 1000 ] = array( 'type' => 'revision', 'status' => 'inherit', 'title' => 'r', 'content' => '', 'excerpt' => '', 'modified' => 'x', 'meta' => array() );
+				RWGC_Agent_Write_Guard::on_transition( 'inherit', 'new', (object) array( 'ID' => $id + 1000 ) );
+			}
+		);
+		RWGC_Agent_Draft_Store::set_port( $port );
+		$r = $this->write( array() );
+		$this->assertSame( '', $this->reason( $r ) );
+		$this->assertSame( 'inherit', $this->posts->posts[ (int) $r['object_id'] + 1000 ]['status'] );
+	}
+
+	public function test_r3_6_pending_row_records_the_draft_before_close_out(): void {
+		$store = new RWGC_Test_Unclosable_Store();
+		$r     = $this->write( array( 'title' => 'x' ), array(), 'user:3:app:abc', $store );
+		$this->assertSame( 'audit_incomplete', $this->reason( $r ) );
+		$row = $store->inner->rows[0];
+		$this->assertSame( 'pending', $row['outcome'] );
+		$this->assertNotSame( '', (string) $row['object_id'], 'an admin can find the draft' );
+		$this->assertSame( 'draft', $this->posts->posts[ (int) $row['object_id'] ]['status'] );
 	}
 
 	public function test_r2_capability_code_must_live_in_the_provider_plugin(): void {

@@ -15,7 +15,47 @@ Status: **implemented on branch `feat/rg-102-agent-write-foundation`, not releas
 | Freshness | `includes/agent/class-rwgc-agent-entitlement-snapshot.php` | Age of the grant behind the write. A Cloud grant is aged from the authenticated sync that stored it. A standalone grant is aged from `rwgc_standalone_entitlements_confirmed_at`, which Pro supplies. Unknown or future times count as stale. |
 | Audit | `includes/agent/class-rwgc-agent-audit.php` | Table `{prefix}rwgc_agent_audit`, not autoloaded. Rows hold a digest of the input with secret-looking keys removed, never raw input. Retention is 12 months (daily purge). It is also the source for rate limits. |
 | Runner | `includes/agent/class-rwgc-agent-writes.php` | Lock, facts, idempotency, decide, then a pending audit row (the write is refused if it fails). `prepare()` runs under the publish guard. The spec is validated, **Core writes the draft**, and every post saved during the call is re-read. The row is closed, with a retry, or `audit_incomplete` is returned. |
-| Write guard | `includes/agent/class-rwgc-agent-write-guard.php` | **Prevents publication before the state changes (R2-1, R2-2, R2-3).** It is active only while an agent write runs. On the `query` filter: during `prepare()`, every statement other than a read is refused (`prepare()` must be pure). During the draft write, the guard refuses: (a) an UPDATE of the posts table that sets `post_status` to anything but a literal draft, auto-draft, inherit, pending or trash; (b) an INSERT or REPLACE into the posts table whose `post_status` is missing (the column defaults to `publish`), live, or not a literal; (c) INSERT…SELECT, ON DUPLICATE KEY, multiple statements, prepared SQL, CALL, SET and DDL. A refused statement never reaches the database. On `transition_post_status` at the earliest priority, a move to publish, future or private throws, so `wp_publish_post()` and `wp_insert_post()` stop before any later publication listener runs. Every refusal makes the call fail with `publish_blocked` (audit reason `publish_prevented`, or `prepare_wrote` in `prepare()`) and switches the group off. Posts seen in a transition are recorded, so a created draft's id is kept even when the write throws. **Limit:** code that opens its own database connection bypasses `$wpdb`. That is why only first-party plugins may register, and the code-origin check below applies. |
+| Write guard | `includes/agent/class-rwgc-agent-write-guard.php` | **Prevents publication and side effects before the state changes (R2-1/2/3, R3-1/3/5).** It is active only while an agent write runs.
+
+**During `prepare()`:**
+- Only reads are allowed.
+- Mail (`pre_wp_mail`) and outbound HTTP (`pre_http_request`) are blocked.
+
+**During Core's draft write (apply), the `posts` and `postmeta` tables are allowlisted.** Only the statement shapes `$wpdb` builds are accepted, and only for Core's own draft. That means the update target plus the posts Core's write inserts, learned from `insert_id`: the new draft and its revisions. The accepted shapes are:
+- `INSERT INTO posts (cols) VALUES (literals)` with a literal non-live `post_status`, never missing (the column defaults to publish);
+- `UPDATE posts SET col = literal, … WHERE ID = n`, with a non-live status;
+- `DELETE FROM posts WHERE ID = n`, for revisions of the draft only;
+- postmeta `INSERT … VALUES`, `UPDATE … WHERE post_id = n [AND meta_key = …]`, `UPDATE … WHERE meta_id = n`, and `DELETE … WHERE meta_id IN (…)`, with the owners looked up.
+
+**Always refused:** joins, subqueries, derived tables, multi-table statements, REPLACE, INSERT…SELECT, ON DUPLICATE KEY, prepared SQL, CALL, SET, DDL and multiple statements. Other tables are not restricted.
+
+**Parsing:**
+- Executable comments (`/*!`, `/*!50000`, `/*M!`) are refused in every phase, because MySQL and MariaDB run them.
+- `--` is a comment only when followed by whitespace or the end, as in MySQL.
+
+**Hooks:**
+- A transition to publish, future or private throws from the earliest listener, so no publication listener runs.
+- `wp_insert_post_data` refuses (throws) any save of a post that is live now, rather than downgrading it to draft (R3-4).
+
+**On any refusal:** the call fails with `publish_blocked` (audit reason `publish_prevented`, or `prepare_wrote` in `prepare()`) and the group is switched off. |
+| Safety nets | `RWGC_Agent_Writes`, `RWGC_Agent_Live_Port` | **Hook snapshot (R3-2):** every callback on every hook is recorded before `prepare()`. Anything `prepare()` added (for example a `shutdown` callback or a late `query` filter) is removed, and anything it removed (for example the guard) is put back. Either counts as `prepare_wrote`.
+
+**Live-set fingerprint (R3-1/R3-3):**
+- Before `prepare()` and after apply, Core records every published, scheduled or private post (excluding revisions). For each it takes the status plus an MD5 of its modified time, slug, parent, order, password, type, title, content and excerpt.
+- Any difference counts as a breach:
+  - a post newly live goes back to draft;
+  - a post that stopped being live gets its earlier status back directly, without hooks;
+  - a changed one is reported.
+- This also catches paths the guard can't see, such as a separate database connection.
+
+**Defence in depth:** only posts that became live (publish, future or private) and weren't live before are put back to draft. Revisions (`inherit`) and already-live posts are left alone (R3-4).
+
+**R3-6:** the pending audit row records the draft's id as soon as it exists.
+
+**Known limits:**
+- Code with its own database connection is only detected (for live posts), not prevented. Only first-party code from the plugin's own folder may register.
+- A concurrent legitimate edit to a live post by another request during the few milliseconds of a write would also trip the group (fail closed).
+- A stored database function called from a SELECT is outside the guard. |
 | Draft store | `includes/agent/class-rwgc-agent-draft-store.php` | **The only writer.** It accepts title, content, excerpt and allowlisted meta for allowlisted post types, and refuses status, date, password, author, slug, parent and order. It inserts or updates with `post_status = draft` passed explicitly, and updates only posts whose **stored** status is draft. It computes the revision itself, from the post plus allowlisted meta. |
 | Abilities bridge | `includes/platform/class-rwgc-wp-abilities-adapter.php` | Write abilities are listed only when their group is switched on and the site is managed locally (an exact `local`; null, empty or any other stored value counts as Cloud, R2-6). An application-password user is only known after the REST request is authenticated, so on `rest_pre_dispatch` the abilities the user may not use are unregistered. On `rest_post_dispatch`, any listing still holding them is filtered, and a single lookup returns 404 (R2-5). They carry `readonly: false` and the `destructive` flag, plus the common `object_id`, `expected_revision`, `status` (`draft` only) and `confirm` (destructive only) inputs. |
 | Entitlement keys | `includes/entitlements/class-rwgc-standalone-license-provider.php` | Standalone mapping: `mcp.write.targeting` and `mcp.write.page_versions` come from Pro; `mcp.write.experiments` from an Optimise licence; `mcp.write.commerce` from a Commerce licence. The Cloud mapping comes from the Cloud snapshot. |
@@ -144,3 +184,19 @@ Mutation checks were run on the audit fail-closed, draft-result and denial-accou
   The old `management_mode()` fails the null case.
 
 Real WordPress checks still needed (QA): with `transition_post_status` and `publish_*` listeners attached, confirm that a refused `wp_publish_post()` UPDATE leaves the row a draft and that no listener after the guard runs.
+
+**R3 additions (Grok 5x):**
+
+- `RWGC_AgentWriteGuardTest` (11 tests):
+  - every SQL string in Grok's #146 comment, section 6, plus the `/*!50000` form;
+  - Core's own draft writes as `$wpdb` builds them, including revisions, guid updates, revision pruning and all four meta shapes;
+  - R3-3 writes to other posts (content, delete, a revision of another post, meta by `post_id`, `meta_id` and `meta_key`, OR or `post_parent` targeting, every row, joins);
+  - MySQL comment rules, learning the inserted id, mail and HTTP, and hook restore.
+- `RWGC_AgentWritesTest` adds 7 tests:
+  - R3-2: a `shutdown` callback registered in `prepare()` is removed and the group trips;
+  - R3-3: content, delete and meta on a live post from a listener;
+  - R3-4: updating a live post is refused, not taken offline; a trashed live post gets publish back; revisions are not force-drafted;
+  - the live-set check catches a publish that bypasses the guard;
+  - R3-6.
+- **Mutation checks:** ten defences were each disabled in turn, and every one made a test fail.
+- **R3-7 (Info):** discovery is unchanged (dedicated capability). **R3-8 (Info):** an empty connection record or one with no `management_mode` counts as never configured, so `local`. That is intended.
