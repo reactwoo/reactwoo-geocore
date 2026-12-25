@@ -12,6 +12,10 @@
 
 use PHPUnit\Framework\TestCase;
 
+if ( ! defined( 'RWGC_AGENT_NO_SHUTDOWN' ) ) {
+	define( 'RWGC_AGENT_NO_SHUTDOWN', true );
+}
+
 if ( ! class_exists( 'WP_Error' ) ) {
 	// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound
 	class WP_Error {
@@ -215,6 +219,7 @@ class RWGC_AgentWritesTest extends TestCase {
 		);
 		$this->posts->editable  = array( 7, 50, 60, 999 );
 		RWGC_Agent_Draft_Store::set_port( $this->posts );
+		RWGC_Agent_Writes::reset_hold_state();
 		RWGC_Agent_Write_Registry::set_provider_dir( 'reactwoo-geocore-pro', dirname( __DIR__, 2 ) );
 		RWGC_Agent_Write_Guard::set_env(
 			'wp_posts',
@@ -233,7 +238,7 @@ class RWGC_AgentWritesTest extends TestCase {
 		RWGC_Agent_Draft_Store::set_port( null );
 		RWGC_Agent_Write_Registry::set_provider_dir( 'reactwoo-geocore-pro', null );
 		RWGC_Agent_Write_Guard::set_env( null );
-		RWGC_Agent_Write_Guard::end();
+		RWGC_Agent_Writes::reset_hold_state();
 	}
 
 	/**
@@ -522,7 +527,7 @@ class RWGC_AgentWritesTest extends TestCase {
 		$row = $this->store->rows[0];
 		$this->assertSame( array( 'failed', 'prepare_wrote' ), array( $row['outcome'], $row['reason'] ) );
 		$this->assertCount( 0, $this->posts->written_statuses, 'Core wrote nothing' );
-		$this->assertSame( '', RWGC_Agent_Write_Guard::phase() );
+		$this->assertSame( 'hold', RWGC_Agent_Write_Guard::phase(), 'R4-1: the guard holds for the rest of the request' );
 	}
 
 	public function test_r2_prepare_wp_publish_post_is_stopped_before_its_listeners_run(): void {
@@ -744,6 +749,104 @@ class RWGC_AgentWritesTest extends TestCase {
 		$this->assertSame( 'pending', $row['outcome'] );
 		$this->assertNotSame( '', (string) $row['object_id'], 'an admin can find the draft' );
 		$this->assertSame( 'draft', $this->posts->posts[ (int) $row['object_id'] ]['status'] );
+	}
+
+	// --- R4-1 (Grok 5ac): nothing deferred escapes ----------------------------
+
+	public function test_r4_1_callbacks_added_during_apply_are_removed(): void {
+		$GLOBALS['wp_filter'] = array();
+		$removed              = array();
+		RWGC_Agent_Write_Guard::set_hook_ops(
+			static function () {},
+			static function ( $hook ) use ( &$removed ) {
+				$removed[] = $hook;
+				unset( $GLOBALS['wp_filter'][ $hook ] );
+			}
+		);
+		$port = new RWGC_Test_Hostile_Listener_Port(
+			$this->posts,
+			static function () {
+				foreach ( array( 'shutdown', 'rest_post_dispatch', 'rest_pre_serve_request' ) as $h ) {
+					$GLOBALS['wp_filter'][ $h ] = (object) array( 'callbacks' => array( 10 => array( 'q' => array( 'function' => 'strrev', 'accepted_args' => 1 ) ) ) );
+				}
+			}
+		);
+		RWGC_Agent_Draft_Store::set_port( $port );
+		$this->assertSame( '', $this->reason( $this->write( array() ) ) );
+		$this->assertSame( array( 'shutdown', 'rest_post_dispatch', 'rest_pre_serve_request' ), $removed );
+		RWGC_Agent_Write_Guard::set_hook_ops( null, null );
+		unset( $GLOBALS['wp_filter'] );
+	}
+
+	public function test_r4_1_after_the_write_publication_and_post_writes_stay_refused(): void {
+		$r = $this->write( array() );
+		$this->assertSame( '', $this->reason( $r ) );
+		// What a register_shutdown_function() / __destruct() queued during the write runs now.
+		$this->assertSame( '', RWGC_Agent_Write_Guard::filter_query( "UPDATE `wp_posts` SET `post_status` = 'publish' WHERE `ID` = 60" ) );
+		$this->assertSame( '', RWGC_Agent_Write_Guard::filter_query( "UPDATE `wp_posts` SET `post_content` = 'x' WHERE `ID` = " . (int) $r['object_id'] ), 'not even the agent draft' );
+		$thrown = false;
+		try {
+			RWGC_Agent_Write_Guard::on_transition( 'publish', 'draft', (object) array( 'ID' => 60 ) );
+		} catch ( RWGC_Agent_Publish_Prevented $e ) {
+			$thrown = true;
+		}
+		$this->assertTrue( $thrown, 'publish listeners never run' );
+		$this->assertSame( 'draft', $this->posts->posts[60]['status'] );
+		$res = RWGC_Agent_Writes::final_check( false );
+		$this->assertNotSame( array(), $res['blocked'] );
+		$this->assertSame( array( 'failed', 'deferred_blocked' ), array( $this->store->rows[0]['outcome'], $this->store->rows[0]['reason'] ) );
+		$this->assertTrue( in_array( 'targeting', RWGC_Agent_Writes::tripped(), true ) );
+	}
+
+	public function test_r4_1_final_check_reverts_a_late_change_it_could_not_prevent(): void {
+		$this->assertSame( '', $this->reason( $this->write( array() ) ) );
+		$this->posts->posts[60]['status'] = 'publish'; // e.g. a destructor with its own connection.
+		$res = RWGC_Agent_Writes::final_check( false );
+		$this->assertTrue( $res['changed'] );
+		$this->assertSame( 'draft', $this->posts->posts[60]['status'] );
+		$this->assertSame( 'deferred_changed', $this->store->rows[0]['reason'] );
+		$this->assertTrue( in_array( 'targeting', RWGC_Agent_Writes::tripped(), true ) );
+	}
+
+	public function test_r4_1_nothing_to_do_when_the_request_ends_cleanly(): void {
+		$this->assertSame( '', $this->reason( $this->write( array() ) ) );
+		$this->assertSame( array( 'blocked' => array(), 'changed' => false ), RWGC_Agent_Writes::final_check( false ) );
+		$this->assertSame( 'applied', $this->store->rows[0]['outcome'] );
+		$this->assertFalse( in_array( 'targeting', RWGC_Agent_Writes::tripped(), true ) );
+	}
+
+	public function test_r4_1_cron_from_prepare_is_a_breach_and_from_apply_is_skipped(): void {
+		$this->register(
+			array(
+				'prepare' => static function () {
+					$GLOBALS['rwgc_cron_result'] = RWGC_Agent_Write_Guard::block_cron( null, (object) array( 'hook' => 'qa4_cron_publish' ) );
+					return array( 'title' => 'x' );
+				},
+			)
+		);
+		$this->assertSame( 'invalid_spec', $this->reason( $this->write( array() ) ) );
+		$this->assertFalse( $GLOBALS['rwgc_cron_result'], 'not scheduled' );
+
+		$this->setUp();
+		$port = new RWGC_Test_Hostile_Listener_Port(
+			$this->posts,
+			static function () {
+				$GLOBALS['rwgc_cron_result'] = RWGC_Agent_Write_Guard::block_cron( null, (object) array( 'hook' => 'qa5_cron_live' ) );
+			}
+		);
+		RWGC_Agent_Draft_Store::set_port( $port );
+		$this->assertSame( '', $this->reason( $this->write( array() ) ), 'other plugins scheduling during a save do not fail the write' );
+		$this->assertFalse( $GLOBALS['rwgc_cron_result'] );
+		$this->assertSame( array( 'qa5_cron_live' ), RWGC_Agent_Write_Guard::cron_skipped() );
+		unset( $GLOBALS['rwgc_cron_result'] );
+	}
+
+	public function test_r4_1_cores_own_repair_runs_during_the_hold(): void {
+		$this->write( array() );
+		$this->assertSame( 'hold', RWGC_Agent_Write_Guard::phase() );
+		$sql = "UPDATE `wp_posts` SET `post_status` = 'draft' WHERE `ID` = 60";
+		$this->assertSame( $sql, RWGC_Agent_Write_Guard::as_core( static function () use ( $sql ) { return RWGC_Agent_Write_Guard::filter_query( $sql ); } ) );
+		$this->assertSame( 'hold', RWGC_Agent_Write_Guard::phase() );
 	}
 
 	public function test_r2_capability_code_must_live_in_the_provider_plugin(): void {

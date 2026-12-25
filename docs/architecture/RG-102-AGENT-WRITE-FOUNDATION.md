@@ -185,6 +185,29 @@ Mutation checks were run on the audit fail-closed, draft-result and denial-accou
 
 Real WordPress checks still needed (QA): with `transition_post_status` and `publish_*` listeners attached, confirm that a refused `wp_publish_post()` UPDATE leaves the row a draft and that no listener after the guard runs.
 
+**R4-1: nothing deferred escapes (Grok 5ac).**
+- **Hold.** Once an agent write starts, the guard holds for the rest of the PHP request and is never released. While holding:
+  - every `posts` or `postmeta` write is refused (`hold_post_write`);
+  - a move to a live status throws before any publication listener runs;
+  - new cron events are refused.
+
+  So `shutdown` callbacks at any priority, `register_shutdown_function()` and `__destruct()` that code queued during the write cannot publish or change posts. Mail and HTTP are allowed again after the write. Core's own repairs (revert to draft, restore an earlier status) run through `RWGC_Agent_Write_Guard::as_core()`.
+- **Apply hooks.** Hooks added by other plugins during the draft write (for example `shutdown`, `rest_post_dispatch`, `rest_pre_serve_request`) are removed afterwards. Removing an existing hook during the write is a breach.
+- **Cron.** `pre_schedule_event` and `pre_reschedule_event` refuse new events during prepare, apply and the hold. From `prepare()` this is a breach; from other plugins' save hooks it is skipped and listed in `cron_skipped()`. Cron already queued before the write is unaffected, and cron runs in another request, outside every in-process guard. The independent Cloud audit is the control for that (ChatGPT's contract).
+- **Final check.** A `register_shutdown_function()` callback (re-queued up to three times, so it runs after callbacks queued later) compares the live set with the one recorded when the write settled. If anything was refused while holding, or the live set changed:
+  - it reverts what it can;
+  - it switches the group off;
+  - it marks the audit row `failed` (`deferred_blocked` or `deferred_changed`) through `note_breach()`.
+
+**R5-1 (revision limits).** `wp_delete_post()` of one of the draft's own revisions is allowed:
+- the two re-parent statements, `UPDATE posts SET post_parent = <draft> WHERE post_parent = <revision> AND post_type = 'attachment'|'revision'`, but only when the revision's parent is the draft;
+- the revision's meta (`DELETE … WHERE meta_id = n`, owner looked up);
+- the revision row itself.
+
+**R5-3.** An UPDATE of the draft may not change its `post_type` or `post_parent` (current values are looked up), and only a revision may become `inherit`.
+
+**R5-2 (accepted limit).** A live-content change made through a separate database connection is detected and trips the group, but is not restored: the fingerprint holds hashes, not content. The same applies to live post meta changed that way. Only reviewed first-party code may register capabilities.
+
 **R3 history:** the Cursor agent's `0cea9f4` (blocklist of live-post ids, a full `get_posts()` live snapshot, and a hold until shutdown) was replaced by the allowlist above in the next commit. Probes against `0cea9f4` showed these statements allowed:
 - `WHERE ID = n OR 1=1`, and `… OR post_status = 'publish'` (rewrites or unpublishes every post);
 - `post_id = n OR post_id = live`, and `DELETE FROM postmeta WHERE meta_key = …` (meta of live posts).

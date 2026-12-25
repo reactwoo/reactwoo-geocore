@@ -51,6 +51,9 @@ final class RWGC_Agent_Writes_Bootstrap {
 		// R3-5: no mail or outbound HTTP while an agent write runs.
 		add_filter( 'pre_wp_mail', array( 'RWGC_Agent_Write_Guard', 'block_mail' ), PHP_INT_MAX, 1 );
 		add_filter( 'pre_http_request', array( 'RWGC_Agent_Write_Guard', 'block_http' ), PHP_INT_MAX, 1 );
+		// R4-1: no new cron work during or after an agent write in this request.
+		add_filter( 'pre_schedule_event', array( 'RWGC_Agent_Write_Guard', 'block_cron' ), PHP_INT_MAX, 2 );
+		add_filter( 'pre_reschedule_event', array( 'RWGC_Agent_Write_Guard', 'block_cron' ), PHP_INT_MAX, 2 );
 		add_action( 'init', array( __CLASS__, 'schedule' ) );
 		/**
 		 * Satellites register agent write capabilities here.

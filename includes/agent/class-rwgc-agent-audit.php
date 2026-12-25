@@ -412,6 +412,20 @@ final class RWGC_Agent_Audit_Wpdb_Store implements RWGC_Agent_Audit_Store {
 	}
 
 	/**
+	 * R4-1: mark a write failed after the response, when something was refused
+	 * or changed later in the same request.
+	 *
+	 * @param int    $id     Row.
+	 * @param string $reason Reason.
+	 * @return bool
+	 */
+	public function note_breach( $id, $reason ) {
+		global $wpdb;
+		$n = $wpdb->update( self::table(), array( 'outcome' => 'failed', 'reason' => substr( (string) $reason, 0, 64 ) ), array( 'id' => (int) $id ), array( '%s', '%s' ), array( '%d' ) );
+		return is_int( $n ) && $n >= 0;
+	}
+
+	/**
 	 * R3-6: record the object on a still-pending row, so it can be found even
 	 * if the close-out later fails.
 	 *
@@ -547,6 +561,24 @@ final class RWGC_Agent_Audit_Memory_Store implements RWGC_Agent_Audit_Store {
 		foreach ( $this->rows as $i => $r ) {
 			if ( $r['id'] === (int) $id && 'pending' === $r['outcome'] ) {
 				$this->rows[ $i ] = array_merge( $r, array_intersect_key( $fields, array_flip( array( 'reason', 'object_id', 'revision_after' ) ) ), array( 'outcome' => $outcome ) );
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * R4-1: mark a write failed after the response.
+	 *
+	 * @param int    $id     Row.
+	 * @param string $reason Reason.
+	 * @return bool
+	 */
+	public function note_breach( $id, $reason ) {
+		foreach ( $this->rows as $i => $r ) {
+			if ( $r['id'] === (int) $id ) {
+				$this->rows[ $i ]['outcome'] = 'failed';
+				$this->rows[ $i ]['reason']  = (string) $reason;
 				return true;
 			}
 		}

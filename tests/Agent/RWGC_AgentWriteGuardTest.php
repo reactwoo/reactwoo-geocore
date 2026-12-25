@@ -16,6 +16,14 @@ require_once dirname( __DIR__, 2 ) . '/includes/agent/class-rwgc-agent-write-gua
  */
 class RWGC_AgentWriteGuardTest extends TestCase {
 
+	protected function setUp(): void {
+		RWGC_Agent_Write_Guard::reset();
+	}
+
+	protected function tearDown(): void {
+		RWGC_Agent_Write_Guard::reset();
+	}
+
 	/** Core's own draft (7) and its revision (8); 60 and 61 belong to others. */
 	private function ctx(): array {
 		return array(
@@ -23,9 +31,12 @@ class RWGC_AgentWriteGuardTest extends TestCase {
 			'allowed'  => array( 7, 8 ),
 			'lookup'   => static function ( $what, array $ids ) {
 				if ( 'meta_posts' === $what ) {
-					return array_intersect_key( array( 501 => 7, 502 => 7, 601 => 60 ), array_flip( $ids ) );
+					return array_intersect_key( array( 501 => 7, 502 => 7, 601 => 60, 901 => 9 ), array_flip( $ids ) );
 				}
-				return array_intersect_key( array( 9 => 7, 62 => 60 ), array_flip( $ids ) ); // revision => parent.
+				if ( 'post_rows' === $what ) {
+					return array_intersect_key( array( 7 => array( 'type' => 'page', 'parent' => 0 ), 8 => array( 'type' => 'revision', 'parent' => 7 ) ), array_flip( $ids ) );
+				}
+				return array_intersect_key( array( 9 => 7, 62 => 60, 10 => 7 ), array_flip( $ids ) ); // revision => parent.
 			},
 		);
 	}
@@ -64,6 +75,52 @@ class RWGC_AgentWriteGuardTest extends TestCase {
 		foreach ( $allowed as $sql ) {
 			$this->assertNull( $this->apply( $sql ), $sql );
 		}
+	}
+
+	public function test_r5_1_revision_pruning_of_the_draft_is_allowed(): void {
+		// wp_delete_post( <old revision 9 of draft 7> ) with WP_POST_REVISIONS=2.
+		foreach ( array(
+			"UPDATE `wp_posts` SET `post_parent` = 7 WHERE `post_parent` = 9 AND `post_type` = 'attachment'",
+			"UPDATE `wp_posts` SET `post_parent` = 7 WHERE `post_parent` = 9 AND `post_type` = 'revision'",
+			'DELETE FROM `wp_postmeta` WHERE `meta_id` = 901',
+			'DELETE FROM `wp_posts` WHERE `ID` = 9',
+		) as $sql ) {
+			$this->assertNull( $this->apply( $sql ), $sql );
+		}
+		foreach ( array(
+			"UPDATE `wp_posts` SET `post_parent` = 60 WHERE `post_parent` = 62 AND `post_type` = 'attachment'", // Someone else's revision.
+			"UPDATE `wp_posts` SET `post_parent` = 7 WHERE `post_parent` = 62 AND `post_type` = 'attachment'", // Re-parent into the draft.
+			"UPDATE `wp_posts` SET `post_parent` = 7 WHERE `post_parent` = 9 AND `post_type` = 'page'",
+			"UPDATE `wp_posts` SET `post_parent` = 7 WHERE `post_parent` = 60 AND `post_type` = 'attachment'", // 60 is not a revision.
+			'DELETE FROM `wp_postmeta` WHERE `meta_id` = 601',
+		) as $sql ) {
+			$this->assertNotNull( $this->apply( $sql ), $sql );
+		}
+	}
+
+	public function test_r5_3_the_draft_keeps_its_type_and_parent(): void {
+		$this->assertNull( $this->apply( "UPDATE `wp_posts` SET `post_type` = 'page', `post_parent` = 0, `post_status` = 'draft' WHERE `ID` = 7" ), 'unchanged values, as wp_update_post sends them' );
+		$this->assertSame( 'posts_update_type', $this->apply( "UPDATE wp_posts SET post_type = 'revision' WHERE ID = 7" ) );
+		$this->assertSame( 'posts_update_parent', $this->apply( 'UPDATE wp_posts SET post_parent = 60 WHERE ID = 7' ) );
+		$this->assertSame( 'posts_update_status', $this->apply( "UPDATE wp_posts SET post_status = 'inherit' WHERE ID = 7" ) );
+		$this->assertNull( $this->apply( "UPDATE wp_posts SET post_status = 'inherit' WHERE ID = 8" ), 'a revision may be inherit' );
+	}
+
+	public function test_r4_1_hold_refuses_every_post_write(): void {
+		foreach ( array( "UPDATE wp_posts SET post_title = 'x' WHERE ID = 7", "INSERT INTO wp_posts (post_status) VALUES ('draft')", "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (7, 'k', 'v')", 'DELETE FROM wp_posts WHERE ID = 9' ) as $sql ) {
+			$this->assertNotNull( RWGC_Agent_Write_Guard::refusal( $sql, 'hold', 'wp_posts', $this->ctx() ), $sql );
+		}
+		$this->assertNull( RWGC_Agent_Write_Guard::refusal( "UPDATE wp_options SET option_value = 'x' WHERE option_name = 'y'", 'hold', 'wp_posts', $this->ctx() ) );
+		$this->assertNull( RWGC_Agent_Write_Guard::refusal( 'SELECT 1', 'hold', 'wp_posts', $this->ctx() ) );
+	}
+
+	public function test_r4_1_mail_and_http_are_not_blocked_while_holding(): void {
+		RWGC_Agent_Write_Guard::begin( 'apply' );
+		RWGC_Agent_Write_Guard::end();
+		$this->assertSame( 'hold', RWGC_Agent_Write_Guard::phase() );
+		$this->assertNull( RWGC_Agent_Write_Guard::block_mail( null ) );
+		$this->assertFalse( RWGC_Agent_Write_Guard::block_http( false ) );
+		$this->assertFalse( RWGC_Agent_Write_Guard::block_cron( null, (object) array( 'hook' => 'x' ) ), 'cron still refused' );
 	}
 
 	public function test_grok_r3_1_bypasses_are_refused(): void {

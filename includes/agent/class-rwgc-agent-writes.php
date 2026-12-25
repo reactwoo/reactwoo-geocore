@@ -81,6 +81,27 @@ final class RWGC_Agent_Writes {
 	/** @var array<int, true> Posts saved while an agent write ran. */
 	private static $touched = array();
 
+	/** @var list<array{store:object, audit_id:int, group:string, capability:string}> Writes this request (R4-1 final check). */
+	private static $held_writes = array();
+
+	/** @var array{sum:string, ids:array<int,string>}|null Live set when the last write settled. */
+	private static $settled = null;
+
+	/** @var int Times the final check has re-queued itself. */
+	private static $final_runs = 0;
+
+	/** @var list<string> Groups switched off in this request. */
+	private static $tripped = array();
+
+	/**
+	 * Groups switched off in this request (for diagnostics and tests).
+	 *
+	 * @return list<string>
+	 */
+	public static function tripped() {
+		return self::$tripped;
+	}
+
 	/**
 	 * save_post listener: remember every post saved during an agent write, so
 	 * all of them are checked afterwards, not only the intended target.
@@ -228,6 +249,7 @@ final class RWGC_Agent_Writes {
 			// live while this runs, including from other plugins' hooks.
 			self::$touched   = array();
 			self::$in_flight = true;
+			$apply_hooks = RWGC_Agent_Write_Guard::hooks_snapshot();
 			RWGC_Agent_Write_Guard::begin( 'apply' );
 			RWGC_Agent_Write_Guard::allow( $target ); // Only Core's own draft may change (R3-3).
 			try {
@@ -245,6 +267,15 @@ final class RWGC_Agent_Writes {
 				$store->note_object( $audit_id, $first ); // R3-6: findable even if close-out fails.
 			}
 			$changed = self::live_changes( $live_before );
+			// R4-1: callbacks other plugins added during the write (shutdown,
+			// rest_post_dispatch, rest_pre_serve_request, ...) are removed so no
+			// deferred work they queued runs; removing one (e.g. the guard) is a breach.
+			foreach ( RWGC_Agent_Write_Guard::hooks_restore( $apply_hooks ) as $hc ) {
+				if ( 0 === strpos( $hc, 'removed:' ) ) {
+					RWGC_Agent_Write_Guard::record_now( 'apply_' . $hc );
+				}
+			}
+			self::$held_writes[] = array( 'store' => $store, 'audit_id' => (int) $audit_id, 'group' => (string) $cap['group'], 'capability' => (string) $capability_id );
 
 			// 3. Something tried to publish or touch other content during the
 			// write. The guard stopped it before the state changed (or the
@@ -269,7 +300,11 @@ final class RWGC_Agent_Writes {
 			if ( array() !== $live ) {
 				$reverted = true;
 				foreach ( $live as $oid ) {
-					RWGC_Agent_Draft_Store::port()->force_draft( $oid );
+					RWGC_Agent_Write_Guard::as_core(
+						static function () use ( $oid ) {
+							RWGC_Agent_Draft_Store::port()->force_draft( $oid );
+						}
+					);
 					$reverted = $reverted && 'draft' === RWGC_Agent_Draft_Store::status( $oid );
 				}
 				self::trip_group( $cap['group'], $capability_id );
@@ -311,7 +346,79 @@ final class RWGC_Agent_Writes {
 			);
 		} finally {
 			$store->unlock();
+			if ( RWGC_Agent_Write_Guard::held() ) {
+				$port = RWGC_Agent_Draft_Store::port();
+				if ( $port instanceof RWGC_Agent_Live_Port ) {
+					self::$settled = $port->live_snapshot();
+				}
+				self::queue_final_check();
+			}
 		}
+	}
+
+	/**
+	 * R4-1: run the final check at the very end of the request.
+	 *
+	 * @return void
+	 */
+	private static function queue_final_check() {
+		static $queued = false;
+		if ( $queued ) {
+			return;
+		}
+		$queued = true;
+		if ( function_exists( 'register_shutdown_function' ) && ! defined( 'RWGC_AGENT_NO_SHUTDOWN' ) ) {
+			register_shutdown_function( array( __CLASS__, 'final_check' ) );
+		}
+	}
+
+	/**
+	 * R4-1 final check, after every shutdown callback queued before it (it
+	 * re-queues itself so it also runs after ones queued later). If anything
+	 * was refused while holding, or the live set changed after the write
+	 * settled, revert what can be reverted, switch the groups off and mark the
+	 * writes failed. Destructors run after this; the hold still refuses their
+	 * post writes.
+	 *
+	 * @param bool $requeue Re-queue once more (false in tests).
+	 * @return array{blocked:list<string>, changed:bool}
+	 */
+	public static function final_check( $requeue = true ) {
+		if ( $requeue && self::$final_runs < 3 && function_exists( 'register_shutdown_function' ) ) {
+			++self::$final_runs;
+			register_shutdown_function( array( __CLASS__, 'final_check' ) );
+		}
+		$blocked = RWGC_Agent_Write_Guard::hold_blocked();
+		$changed = self::live_changes( self::$settled );
+		if ( array() === $blocked && null === $changed ) {
+			return array( 'blocked' => array(), 'changed' => false );
+		}
+		self::revert_live( $changed, array(), self::$settled );
+		$port = RWGC_Agent_Draft_Store::port();
+		if ( $port instanceof RWGC_Agent_Live_Port ) {
+			self::$settled = $port->live_snapshot();
+		}
+		foreach ( self::$held_writes as $w ) {
+			self::trip_group( $w['group'], $w['capability'] );
+			if ( method_exists( $w['store'], 'note_breach' ) ) {
+				$w['store']->note_breach( $w['audit_id'], null !== $changed ? 'deferred_changed' : 'deferred_blocked' );
+			}
+		}
+		RWGC_Agent_Write_Guard::clear_hold_blocked();
+		return array( 'blocked' => $blocked, 'changed' => null !== $changed );
+	}
+
+	/**
+	 * For tests.
+	 *
+	 * @return void
+	 */
+	public static function reset_hold_state() {
+		self::$held_writes = array();
+		self::$settled     = null;
+		self::$final_runs  = 0;
+		self::$tripped     = array();
+		RWGC_Agent_Write_Guard::reset();
 	}
 
 	/**
@@ -357,6 +464,20 @@ final class RWGC_Agent_Writes {
 	 * @return void
 	 */
 	private static function revert_live( $changed, array $involved, $live_before ) {
+		RWGC_Agent_Write_Guard::as_core(
+			static function () use ( $changed, $involved, $live_before ) {
+				self::revert_live_now( $changed, $involved, $live_before );
+			}
+		);
+	}
+
+	/**
+	 * @param array{new:list<int>, lost:array<int,string>, altered:list<int>}|null $changed     Live changes.
+	 * @param list<int>                                                           $involved    Posts touched.
+	 * @param array{sum:string, ids:array<int,string>}|null                        $live_before Snapshot.
+	 * @return void
+	 */
+	private static function revert_live_now( $changed, array $involved, $live_before ) {
 		$port = RWGC_Agent_Draft_Store::port();
 		if ( is_array( $changed ) ) {
 			foreach ( $changed['new'] as $id ) {
@@ -383,6 +504,7 @@ final class RWGC_Agent_Writes {
 	 * @return void
 	 */
 	private static function trip_group( $group, $capability_id ) {
+		self::$tripped[] = (string) $group;
 		if ( function_exists( 'get_option' ) && function_exists( 'update_option' ) ) {
 			$groups = get_option( RWGC_Agent_Write_Policy::OPTION_GROUPS, array() );
 			$groups = is_array( $groups ) ? $groups : array();

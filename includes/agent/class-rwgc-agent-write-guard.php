@@ -76,6 +76,15 @@ final class RWGC_Agent_Write_Guard {
 	/** @var bool A posts INSERT was allowed; its id is read on the next call. */
 	private static $pending_insert = false;
 
+	/** @var list<string> Cron events skipped during apply/hold. */
+	private static $cron_skipped = array();
+
+	/** @var bool R4-1 hold for the rest of the request. */
+	private static $held = false;
+
+	/** @var list<string> Refusals while holding. */
+	private static $hold_blocked = array();
+
 	/** @var string|null Posts table, for tests. */
 	private static $table = null;
 
@@ -108,6 +117,7 @@ final class RWGC_Agent_Write_Guard {
 	 */
 	public static function begin( $phase ) {
 		self::$phase          = in_array( $phase, array( 'prepare', 'apply' ), true ) ? $phase : 'prepare';
+		self::$held           = true; // R4-1: hold once any agent write has started.
 		self::$blocked        = array();
 		self::$seen           = array();
 		self::$allowed        = array();
@@ -119,7 +129,86 @@ final class RWGC_Agent_Write_Guard {
 	 */
 	public static function end() {
 		self::capture_insert();
+		self::$phase = self::$held ? 'hold' : '';
+	}
+
+	/**
+	 * R4-1: after an agent write, keep refusing publication and every
+	 * posts/postmeta write for the rest of the request. It is never released:
+	 * shutdown callbacks, register_shutdown_function() and destructors that
+	 * code queued during the write all run while the hold is on.
+	 *
+	 * @return void
+	 */
+	public static function hold() {
+		self::$held           = true;
+		self::$phase          = 'hold';
+		self::$allowed        = array();
+		self::$pending_insert = false;
+		self::$hold_blocked   = array();
+	}
+
+	/**
+	 * Record a refusal whatever the phase (runner's own checks).
+	 *
+	 * @param string $why Reason.
+	 * @return void
+	 */
+	public static function record_now( $why ) {
+		self::$blocked[] = (string) $why;
+	}
+
+	/**
+	 * @return void
+	 */
+	public static function clear_hold_blocked() {
+		self::$hold_blocked = array();
+	}
+
+	/**
+	 * Whether the hold is on.
+	 *
+	 * @return bool
+	 */
+	public static function held() {
+		return self::$held;
+	}
+
+	/**
+	 * Refusals recorded while holding (after the response was decided).
+	 *
+	 * @return list<string>
+	 */
+	public static function hold_blocked() {
+		return self::$hold_blocked;
+	}
+
+	/**
+	 * Run Core's own repair (reverts, restores) with the guard stood aside.
+	 *
+	 * @param callable $fn Work.
+	 * @return mixed
+	 */
+	public static function as_core( callable $fn ) {
+		$phase       = self::$phase;
 		self::$phase = '';
+		try {
+			return $fn();
+		} finally {
+			self::$phase = $phase;
+		}
+	}
+
+	/**
+	 * For tests: drop the hold.
+	 *
+	 * @return void
+	 */
+	public static function reset() {
+		self::$held         = false;
+		self::$phase        = '';
+		self::$hold_blocked = array();
+		self::$cron_skipped = array();
 	}
 
 	/**
@@ -222,6 +311,9 @@ final class RWGC_Agent_Write_Guard {
 			return $sql;
 		}
 		self::$blocked[] = $why;
+		if ( 'hold' === self::$phase ) {
+			self::$hold_blocked[] = $why;
+		}
 		return '';
 	}
 
@@ -244,6 +336,9 @@ final class RWGC_Agent_Write_Guard {
 		}
 		if ( in_array( (string) $new, self::LIVE, true ) && (string) $new !== (string) $old ) {
 			self::$blocked[] = 'transition_' . (string) $new;
+			if ( 'hold' === self::$phase ) {
+				self::$hold_blocked[] = 'transition_' . (string) $new;
+			}
 			throw new RWGC_Agent_Publish_Prevented( 'Publication is not allowed during an agent write.' );
 		}
 	}
@@ -255,7 +350,7 @@ final class RWGC_Agent_Write_Guard {
 	 * @return mixed
 	 */
 	public static function block_mail( $short ) {
-		if ( '' === self::$phase ) {
+		if ( ! in_array( self::$phase, array( 'prepare', 'apply' ), true ) ) {
 			return $short;
 		}
 		self::$blocked[] = 'mail';
@@ -269,7 +364,7 @@ final class RWGC_Agent_Write_Guard {
 	 * @return mixed
 	 */
 	public static function block_http( $pre ) {
-		if ( '' === self::$phase ) {
+		if ( ! in_array( self::$phase, array( 'prepare', 'apply' ), true ) ) {
 			return $pre;
 		}
 		self::$blocked[] = 'http';
@@ -280,6 +375,38 @@ final class RWGC_Agent_Write_Guard {
 			'response' => array( 'code' => 403, 'message' => 'Forbidden' ),
 			'cookies'  => array(),
 		);
+	}
+
+	/**
+	 * pre_schedule_event / pre_reschedule_event: no new cron work while an
+	 * agent write runs or holds (R4-1). Cron runs later in another request,
+	 * outside every in-process guard. Scheduling from prepare() is a breach;
+	 * from other plugins' hooks during the write it is skipped and noted.
+	 *
+	 * @param mixed $pre   Short-circuit value.
+	 * @param mixed $event Event.
+	 * @return mixed
+	 */
+	public static function block_cron( $pre, $event = null ) {
+		if ( '' === self::$phase ) {
+			return $pre;
+		}
+		$hook = is_object( $event ) && isset( $event->hook ) ? (string) $event->hook : '';
+		if ( 'prepare' === self::$phase ) {
+			self::$blocked[] = 'cron:' . $hook;
+		} else {
+			self::$cron_skipped[] = $hook;
+		}
+		return false;
+	}
+
+	/**
+	 * Cron events skipped during apply/hold.
+	 *
+	 * @return list<string>
+	 */
+	public static function cron_skipped() {
+		return self::$cron_skipped;
 	}
 
 	/**
@@ -305,6 +432,9 @@ final class RWGC_Agent_Write_Guard {
 		if ( 'prepare' === $phase ) {
 			return 'write_during_prepare';
 		}
+		if ( 'hold' === $phase ) {
+			$ctx['allowed'] = array(); // No post or post meta may change after the write.
+		}
 		if ( in_array( $verb, array( 'start', 'begin', 'commit', 'rollback', 'savepoint', 'release' ), true ) ) {
 			return null;
 		}
@@ -323,6 +453,9 @@ final class RWGC_Agent_Write_Guard {
 		}
 		if ( $on_posts && $on_meta ) {
 			return 'multi_table';
+		}
+		if ( 'hold' === $phase ) {
+			return 'hold_post_write'; // R4-1: nothing may change posts after the write.
 		}
 		$allowed = array_map( 'intval', (array) ( $ctx['allowed'] ?? array() ) );
 		$lookup  = $ctx['lookup'] ?? null;
@@ -345,6 +478,19 @@ final class RWGC_Agent_Write_Guard {
 	private static function posts_refusal( $sk, array $lits, $verb, $t, array $allowed, $lookup ) {
 		$tq = preg_quote( $t, '/' );
 		if ( 'update' === $verb ) {
+			// R5-1: wp_delete_post() of one of the draft's revisions points its
+			// attachments and child revisions at the draft:
+			// UPDATE posts SET post_parent = <draft> WHERE post_parent = <rev> AND post_type = 'attachment'|'revision'.
+			if ( preg_match( '/^update ' . $tq . ' set post_parent = (\S+) where post_parent = (\S+) and post_type = (\?\d+)$/', $sk, $m ) ) {
+				$to   = self::int_value( $m[1], $lits );
+				$from = self::int_value( $m[2], $lits );
+				$type = strtolower( (string) ( $lits[ (int) substr( $m[3], 1 ) ] ?? '' ) );
+				if ( null === $to || null === $from || ! in_array( $type, array( 'attachment', 'revision' ), true ) || ! in_array( $to, $allowed, true ) ) {
+					return 'posts_reparent_other';
+				}
+				$parents = is_callable( $lookup ) ? (array) call_user_func( $lookup, 'revision_parents', array( $from ) ) : array();
+				return isset( $parents[ $from ] ) && (int) $parents[ $from ] === $to ? null : 'posts_reparent_other';
+			}
 			// UPDATE posts SET col = literal, ... WHERE ID = n  (what $wpdb->update builds).
 			if ( ! preg_match( '/^update ' . $tq . ' set (.+) where id = (\S+)$/', $sk, $m ) ) {
 				return 'posts_update_shape';
@@ -359,6 +505,20 @@ final class RWGC_Agent_Write_Guard {
 			}
 			if ( isset( $assigns['post_status'] ) && ! self::safe_literal( $assigns['post_status'], $lits ) ) {
 				return 'posts_update_status';
+			}
+			// R5-3: the draft keeps its type and parent; only a revision may be inherit.
+			$rows = is_callable( $lookup ) ? (array) call_user_func( $lookup, 'post_rows', array( $id ) ) : array();
+			if ( isset( $rows[ $id ] ) && is_array( $rows[ $id ] ) ) {
+				$cur = $rows[ $id ];
+				if ( isset( $assigns['post_type'] ) && strtolower( self::literal( $assigns['post_type'], $lits ) ) !== strtolower( (string) $cur['type'] ) ) {
+					return 'posts_update_type';
+				}
+				if ( isset( $assigns['post_parent'] ) && (string) self::int_value( $assigns['post_parent'], $lits ) !== (string) (int) $cur['parent'] ) {
+					return 'posts_update_parent';
+				}
+				if ( isset( $assigns['post_status'] ) && 'inherit' === strtolower( self::literal( $assigns['post_status'], $lits ) ) && 'revision' !== (string) $cur['type'] ) {
+					return 'posts_update_status';
+				}
 			}
 			return null;
 		}
@@ -423,6 +583,8 @@ final class RWGC_Agent_Write_Guard {
 			} elseif ( preg_match( '/^meta_id = (\S+)$/', $m[2], $w ) && null !== ( $mid = self::int_value( $w[1], $lits ) ) ) {
 				$ids = self::meta_posts( array( $mid ), $lookup );
 			}
+		} elseif ( 'delete' === $verb && preg_match( '/^delete from ' . $tq . ' where meta_id = (\S+)$/', $sk, $m ) && null !== ( $mid = self::int_value( $m[1], $lits ) ) ) {
+			$ids = self::meta_posts( array( $mid ), $lookup ); // delete_metadata_by_mid().
 		} elseif ( 'delete' === $verb && preg_match( '/^delete from ' . $tq . ' where meta_id in ?\(([^()]*)\)$/', $sk, $m ) ) {
 			$mids = array();
 			foreach ( array_map( 'trim', explode( ',', $m[1] ) ) as $v ) {
@@ -437,8 +599,14 @@ final class RWGC_Agent_Write_Guard {
 		if ( null === $ids ) {
 			return 'meta_' . $verb . '_shape';
 		}
-		foreach ( $ids as $id ) {
-			if ( ! in_array( (int) $id, $allowed, true ) ) {
+		$others = array_values( array_diff( array_map( 'intval', $ids ), $allowed ) );
+		if ( array() === $others ) {
+			return null;
+		}
+		// Meta of one of the draft's revisions (deleted when pruning, R5-1).
+		$parents = is_callable( $lookup ) ? (array) call_user_func( $lookup, 'revision_parents', $others ) : array();
+		foreach ( $others as $id ) {
+			if ( ! isset( $parents[ $id ] ) || ! in_array( (int) $parents[ $id ], $allowed, true ) ) {
 				return 'meta_other';
 			}
 		}
@@ -482,6 +650,17 @@ final class RWGC_Agent_Write_Guard {
 			$out[ $m[1] ] = $m[2];
 		}
 		return array() === $out ? null : $out;
+	}
+
+	/**
+	 * Text of a quoted literal token ('' when not one).
+	 *
+	 * @param string             $v    Token.
+	 * @param array<int, string> $lits Literals.
+	 * @return string
+	 */
+	private static function literal( $v, array $lits ) {
+		return preg_match( '/^\?(\d+)$/', trim( (string) $v ), $m ) && isset( $lits[ (int) $m[1] ] ) ? (string) $lits[ (int) $m[1] ] : '';
 	}
 
 	/**
@@ -656,9 +835,9 @@ final class RWGC_Agent_Write_Guard {
 	/**
 	 * Database lookups for the allowlist (reads only, so allowed by the guard).
 	 *
-	 * @param string    $what 'meta_posts' or 'revision_parents'.
+	 * @param string    $what 'meta_posts', 'revision_parents' or 'post_rows'.
 	 * @param list<int> $ids  Ids.
-	 * @return array<int, int>
+	 * @return array<int, mixed>
 	 */
 	public static function db_lookup( $what, array $ids ) {
 		global $wpdb;
@@ -672,6 +851,11 @@ final class RWGC_Agent_Write_Guard {
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- integer list.
 			foreach ( (array) $wpdb->get_results( "SELECT meta_id, post_id FROM {$wpdb->postmeta} WHERE meta_id IN ({$in})", ARRAY_A ) as $r ) {
 				$out[ (int) $r['meta_id'] ] = (int) $r['post_id'];
+			}
+		} elseif ( 'post_rows' === $what ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- integer list.
+			foreach ( (array) $wpdb->get_results( "SELECT ID, post_type, post_parent FROM {$wpdb->posts} WHERE ID IN ({$in})", ARRAY_A ) as $r ) {
+				$out[ (int) $r['ID'] ] = array( 'type' => (string) $r['post_type'], 'parent' => (int) $r['post_parent'] );
 			}
 		} elseif ( 'revision_parents' === $what ) {
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- integer list.
