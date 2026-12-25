@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - 10 writes a minute per site and 100 a day per agent;
   - a durable, shared audit table that blocks writes when it can't record them, kept 12 months.
 
-  Core enforces human publication itself: it blocks posts from being published while an agent write runs, checks the stored status afterwards, reverts anything live and switches the group off. Agents can't edit live objects, and a failed audit close-out is never reported as success.
+  Publication is prevented before any state change. Capabilities only describe a draft. Core alone writes it, with the draft status set explicitly, and never edits a live object. It requires WordPress's own capability for the object rather than broad admin rights. Every write needs an idempotency key, so a retry never changes anything twice. Only ReactWoo Geo plugins may register agent writes. Rollback and switching the group off remain as safety nets.
 
   Cloud audit forwarding waits for the Decision Cloud contract. See `docs/architecture/RG-102-AGENT-WRITE-FOUNDATION.md`.
 
