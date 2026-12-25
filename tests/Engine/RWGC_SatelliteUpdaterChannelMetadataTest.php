@@ -247,9 +247,11 @@ final class RWGC_SatelliteUpdaterChannelMetadataTest extends TestCase {
 		$this->assertSame( $this->rich_payload()['banners'], $row->banners );
 		$this->assertSame( '7.2', $row->tested );
 		$this->assertSame( '6.5', $row->requires );
+		$this->assertSame( '8.1', $row->requires_php, 'min_php reaches the update row so WordPress can block incompatible updates' );
 
 		$saved = RWGC_Satellite_Updater::filter_saved_update_transient( $out );
 		$this->assertSame( $this->rich_payload()['icons'], $saved->response[ self::COMMERCE ]->icons );
+		$this->assertSame( '8.1', $saved->response[ self::COMMERCE ]->requires_php );
 		$this->assertSame( 0, $GLOBALS['rwgc_upd_wporg_calls'], 'paid satellites are not looked up on wordpress.org' );
 	}
 
@@ -265,6 +267,7 @@ final class RWGC_SatelliteUpdaterChannelMetadataTest extends TestCase {
 		$this->assertSame( $payload['banners'], $info->banners );
 		$this->assertSame( '6.5', $info->requires );
 		$this->assertSame( '7.2', $info->tested );
+		$this->assertSame( '8.1', $info->requires_php );
 		$this->assertSame( 'Commerce description', $info->sections['description'] );
 		$this->assertStringContainsString( '<strong>icons</strong>', $info->sections['changelog'] );
 		$this->assertStringNotContainsString( '<script', $info->sections['changelog'] );
@@ -293,6 +296,32 @@ final class RWGC_SatelliteUpdaterChannelMetadataTest extends TestCase {
 		$this->assertSame( array( 'default' => 'https://cdn.example/pro.svg' ), $info->icons );
 	}
 
+	public function test_requires_php_fallback_key_and_wordpress_org_precedence(): void {
+		$GLOBALS['rwgc_upd_check'] = array(
+			'update'       => true,
+			'version'      => '0.2.0',
+			'download_url' => 'https://downloads.example/pro.zip',
+			'requires_php' => '8.2',
+		);
+		$out = RWGC_Satellite_Updater::filter_update_transient( $this->transient( array( self::PRO => '0.1.62' ) ) );
+		$this->assertSame( '8.2', $out->response[ self::PRO ]->requires_php, 'requires_php is accepted when min_php is absent' );
+
+		$wporg               = new stdClass();
+		$wporg->slug         = 'reactwoo-geocore';
+		$wporg->plugin       = self::CORE;
+		$wporg->new_version  = '1.9.37';
+		$wporg->package      = 'https://downloads.wordpress.org/plugin/reactwoo-geocore.1.9.37.zip';
+		$wporg->requires_php = '8.1';
+		$GLOBALS['rwgc_upd_check'] = array(
+			'update'       => true,
+			'version'      => '1.9.38',
+			'download_url' => 'https://downloads.example/core.zip',
+			'min_php'      => '7.4',
+		);
+		$out = RWGC_Satellite_Updater::filter_update_transient( $this->transient( array( self::CORE => '1.9.35' ), array( self::CORE => $wporg ) ) );
+		$this->assertSame( '8.1', $out->response[ self::CORE ]->requires_php, 'a free wordpress.org plugin keeps the PHP requirement wordpress.org sent' );
+	}
+
 	public function test_invalid_or_empty_metadata_degrades_without_warnings_or_wiping_defaults(): void {
 		$GLOBALS['rwgc_upd_check'] = array(
 			'update'         => true,
@@ -309,6 +338,7 @@ final class RWGC_SatelliteUpdaterChannelMetadataTest extends TestCase {
 			'changelog_html' => '   ',
 			'min_wp'         => '<b>6.5</b>',
 			'tested_up_to'   => array( '7.2' ),
+			'min_php'        => '8.1; rm -rf',
 		);
 		$out = RWGC_Satellite_Updater::filter_update_transient( $this->transient( array( self::COMMERCE => '0.10.7' ) ) );
 		$row = $out->response[ self::COMMERCE ];
@@ -316,6 +346,7 @@ final class RWGC_SatelliteUpdaterChannelMetadataTest extends TestCase {
 		$this->assertObjectNotHasProperty( 'banners', $row );
 		$this->assertObjectNotHasProperty( 'requires', $row );
 		$this->assertObjectNotHasProperty( 'tested', $row );
+		$this->assertObjectNotHasProperty( 'requires_php', $row, 'an invalid min_php is dropped, not passed through' );
 
 		$existing           = new stdClass();
 		$existing->icons    = array( '1x' => 'https://existing.example/icon.png' );
@@ -325,6 +356,7 @@ final class RWGC_SatelliteUpdaterChannelMetadataTest extends TestCase {
 		$this->assertObjectNotHasProperty( 'banners', $info );
 		$this->assertSame( '', $info->requires );
 		$this->assertSame( '', $info->tested );
+		$this->assertSame( '', $info->requires_php );
 		$this->assertSame( '<p>Existing changelog</p>', $info->sections['changelog'], 'empty changelog_html keeps the existing changelog' );
 		$this->assertSame( 'Commerce description', $info->sections['description'] );
 	}

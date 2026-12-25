@@ -4,7 +4,7 @@ Tags: geo, geolocation, country, location, block
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 1.9.36
+Stable tag: 1.9.37
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -177,6 +177,12 @@ Off by default. An administrator must enable “Share anonymous experience event
 == Changelog ==
 
 Recent releases are listed here. Older notes: https://github.com/reactwoo/reactwoo-geocore/blob/main/CHANGELOG.md and the history of this file on GitHub.
+
+= 1.9.37 =
+* **Security:** ReactWoo updates (Geo Core from ReactWoo and paid ReactWoo plugins) are checked against their published SHA-256 checksum before installing; a mismatch or missing checksum stops the update.
+* **Fixed:** ReactWoo-channel Geo Core is no longer offered the WordPress.org build as an update.
+* Changed: free WordPress.org plugins keep the icons, banners and compatibility details from WordPress.org; paid ReactWoo plugins show the icons, banners, changelog and compatible versions published with their release.
+* Fixed: WordPress no longer offers a paid ReactWoo plugin update on a site whose PHP version is too old for it.
 
 = 1.9.36 =
 * Fixed: builder-request detection no longer causes a fatal error when another plugin asks during `plugins_loaded`, before WordPress creates the main query.
