@@ -10,11 +10,12 @@ Status: **implemented on branch `feat/rg-102-agent-write-foundation`, not releas
 
 | Piece | File | Does |
 |---|---|---|
-| Write registry | `includes/agent/class-rwgc-agent-write-registry.php` | Satellites register write **capabilities**, never abilities, through the `reactwoo_register_agent_writes` action. Each capability needs an `authorize_object` callable (object-level authorisation), a `current_revision` callable (optimistic concurrency) and an `execute` callable that returns a draft. A capability that `touches` prices, coupons, checkout, payments, shipping, tax, orders or inventory is refused (commerce v1 scope). Another provider can't take an existing id. |
+| Write registry | `includes/agent/class-rwgc-agent-write-registry.php` | Satellites register write **capabilities**, never abilities, through `reactwoo_register_agent_writes`. **Only ReactWoo Geo plugins may register** (Core, Pro, Commerce, Optimise). A capability **does not write**: it declares `post_types` and `meta_keys` allowlists, plus a `prepare()` that turns the input into a draft spec, and an `authorize_object()` ownership rule. A definition with `execute` is refused, as are WooCommerce and core post types, price-like or core meta keys, and a commerce scope that touches prices, discounts, coupons, checkout, payments, shipping, tax, orders or inventory (normalised). Another provider can't take an existing id. |
 | Policy | `includes/agent/class-rwgc-agent-write-policy.php` | One pure `decide(facts)` for every satellite, with checks in a fixed order and one reason code per refusal. `facts()` reads WordPress. Missing or odd facts fail closed. |
 | Freshness | `includes/agent/class-rwgc-agent-entitlement-snapshot.php` | Age of the grant behind the write. A Cloud grant is aged from the authenticated sync that stored it. A standalone grant is aged from `rwgc_standalone_entitlements_confirmed_at`, which Pro supplies. Unknown or future times count as stale. |
 | Audit | `includes/agent/class-rwgc-agent-audit.php` | Table `{prefix}rwgc_agent_audit`, not autoloaded. Rows hold a digest of the input with secret-looking keys removed, never raw input. Retention is 12 months (daily purge). It is also the source for rate limits. |
-| Runner | `includes/agent/class-rwgc-agent-writes.php` | Lock, then facts, then decide. A refusal is audited and returned. Otherwise a pending row is written (the write is refused if this fails), the executor runs, the result is verified as a draft, and the row is closed. |
+| Runner | `includes/agent/class-rwgc-agent-writes.php` | Lock, facts, idempotency, decide, then a pending audit row (the write is refused if it fails). `prepare()` runs under the publish guard. The spec is validated, **Core writes the draft**, and every post saved during the call is re-read. The row is closed, with a retry, or `audit_incomplete` is returned. |
+| Draft store | `includes/agent/class-rwgc-agent-draft-store.php` | **The only writer.** It accepts title, content, excerpt and allowlisted meta for allowlisted post types, and refuses status, date, password, author, slug, parent and order. It inserts or updates with `post_status = draft` passed explicitly, and updates only posts whose **stored** status is draft. It computes the revision itself, from the post plus allowlisted meta. |
 | Abilities bridge | `includes/platform/class-rwgc-wp-abilities-adapter.php` | Write abilities are listed only when their group is switched on and the site is managed locally. They carry `readonly: false` and the `destructive` flag, plus the common `object_id`, `expected_revision`, `status` (`draft` only) and `confirm` (destructive only) inputs. |
 | Entitlement keys | `includes/entitlements/class-rwgc-standalone-license-provider.php` | Standalone mapping: `mcp.write.targeting` and `mcp.write.page_versions` come from Pro; `mcp.write.experiments` from an Optimise licence; `mcp.write.commerce` from a Commerce licence. The Cloud mapping comes from the Cloud snapshot. |
 
@@ -26,7 +27,8 @@ Status: **implemented on branch `feat/rg-102-agent-write-foundation`, not releas
 | 2 | `group_disabled` | `reactwoo_agent_write_groups[group]` is on (default off). |
 | 3 | `unknown_capability` | The capability is registered. |
 | 4 | `agent_unauthenticated` | Called with an **application password**: `user:<id>:app:<uuid>`. A browser session is not an agent. |
-| 5 | `capability_missing` | The user has `reactwoo_agent_write_<group>` **and** the group's base capability: `manage_options` for targeting and experiments, `edit_pages` for page versions, `manage_woocommerce` for commerce. A role downgrade therefore removes access even when the dedicated capability was granted to the user directly (RG102-9). No role has the dedicated capability by default. |
+| 4a | `idempotency_key_required` | Every write carries an `idempotency_key` (16–64 characters, `[A-Za-z0-9_-]`). |
+| 5 | `capability_missing` | The user has the dedicated `reactwoo_agent_write_<group>` **and WordPress's own capability for this object**: the post type's `create_posts` for a new draft, or `edit_post` for an existing one. A role downgrade therefore removes access (RG102-9) **without requiring broad rights such as `manage_options`**. No role has the dedicated capability by default. |
 | 6 | `cloud_managed` | `management_mode` is `local`. Anything unreadable counts as Cloud. |
 | 7 | `not_entitled` | `RWGC_Entitlements::allows('mcp.write.<group>')`, the same answer for a standalone licence or a Cloud plan. |
 | 8 | `entitlement_stale` | The grant was confirmed no more than 15 minutes ago. |
@@ -39,11 +41,25 @@ Status: **implemented on branch `feat/rg-102-agent-write-foundation`, not releas
 | 14 | `rate_limited_agent` | Fewer than 100 writes today (UTC) for this agent on this site. |
 | 15 | `audit_unavailable` | The audit store can be written. If the pending row still fails, the write is refused. |
 
-**Human publication is enforced by Core (RG102-1), not trusted to the executor.** Capabilities must also provide `object_status` (the stored status, where `draft` means not live) and `force_draft`:
+**Publication is prevented before the state change.** Reverting after the fact is not enough: publish hooks, notifications, webhooks, pings and indexing may already have run.
 
-1. **While the executor runs,** `wp_insert_post_data` turns any `publish`, `future` or `private` save into `draft`.
-2. **Afterwards,** Core reads the stored status of the object the executor names and of the object the call targeted, whatever the executor returned and even if it threw an exception. An unreadable status counts as live.
-3. **If anything is live,** Core calls `force_draft` and checks again. It records `publish_reverted` or `publish_revert_failed`, returns `publish_blocked`, switches the capability's group off and fires `reactwoo_agent_write_contract_breach`.
+1. **Capabilities don't write.** `prepare()` returns a description: title, content, excerpt and allowlisted meta. Anything else (`status`, `post_status`, dates, other post types, other meta) is refused as `invalid_spec`, and nothing is written.
+2. **Core writes the draft.** `RWGC_Agent_Draft_Store` calls `wp_insert_post` or `wp_update_post` with `post_status => draft` set explicitly. A live status is never passed to WordPress, so no publish transition happens.
+3. **Live objects are never edited.** An update needs the stored status to be `draft` (`object_not_draft`), and an agent can't make an existing live page or rule a draft either.
+4. **Defence in depth:**
+   - while `prepare()` and the write run, `wp_insert_post_data` turns `publish`, `future` and `private` into `draft`;
+   - `save_post` records every post saved during the call, and all of them are re-read afterwards;
+   - anything live is reverted with `force_draft`, the group is switched off and `reactwoo_agent_write_contract_breach` fires;
+   - a `prepare()` that wrote anything is refused (`prepare_wrote`), even if what it wrote was a draft.
+5. **Residual risk:** code that calls `wp_publish_post()` directly bypasses the post-data filter, because it updates the database itself. Only first-party ReactWoo plugins can register capabilities, and that call is still detected by the re-read: reverted, recorded and the group switched off.
+
+**Idempotency (no duplicate mutations):**
+
+- The key is unique per agent.
+- A retry with the same key and the same input returns the stored result (`replayed: true`) **without running again**. A replay can't change anything, so the revision and rate-limit checks are waived for it; every other check, such as writes being switched on, still applies.
+- The same key with different input is refused: `idempotency_conflict`.
+- A key whose earlier attempt didn't finish cleanly is **never re-run**: `idempotency_unresolved`. That covers an attempt left pending after `audit_incomplete`, later marked unconfirmed, or one that failed.
+- Refused attempts don't use up the key.
 
 **Audit close-out (RG102-3):** if the closing update fails twice, the call returns `audit_incomplete` (503) rather than success. The pending row stays as evidence. The daily job marks rows still pending after 15 minutes as `unconfirmed` and fires `reactwoo_agent_audit_unconfirmed`. These rows still count against rate limits.
 
@@ -53,6 +69,8 @@ Status: **implemented on branch `feat/rg-102-agent-write-foundation`, not releas
 - **Cloud setting:** a corrupt `rwgc_cloud_connection` option counts as Cloud-managed (RG102-7).
 - **Locking:** where `GET_LOCK` is unsupported (the SQLite drop-in), an atomic option row with a 30-second expiry is used instead (RG102-8).
 - **Listing:** a known user without the capability doesn't see write abilities. An application-password user who isn't resolved yet still sees the definitions, and every call is refused (RG102-5).
+
+**Audit schema v2:** adds `idempotency_key` with an index `(agent_id, idempotency_key)`, applied by `dbDelta` on `admin_init`.
 
 **Decision recorded (RG102-6):** the daily limit is per agent credential (application password), as specified ("100 writes/day/agent/site"). Each password is created and revoked by an administrator. A per-user cap across passwords can be added if Paul wants it.
 

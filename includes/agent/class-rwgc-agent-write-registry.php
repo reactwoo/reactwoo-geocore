@@ -35,16 +35,9 @@ final class RWGC_Agent_Write_Registry {
 	const FORBIDDEN_TOKENS = array( 'price', 'pricing', 'discount', 'sale', 'coupon', 'checkout', 'payment', 'gateway', 'shipping', 'tax', 'taxation', 'order', 'inventory', 'stock' );
 
 	/**
-	 * Base WordPress capability each group also needs, so a role downgrade
-	 * removes agent access even if the dedicated capability was granted to the
-	 * user directly.
+	 * Only first-party, reviewed ReactWoo plugins may register agent writes.
 	 */
-	const BASE_CAPABILITIES = array(
-		'targeting'     => 'manage_options',
-		'page_versions' => 'edit_pages',
-		'experiments'   => 'manage_options',
-		'commerce'      => 'manage_woocommerce',
-	);
+	const PROVIDERS = array( 'reactwoo-geocore', 'reactwoo-geocore-pro', 'reactwoo-geo-commerce', 'reactwoo-geo-optimise' );
 
 	/** @var array<string, array<string, mixed>> */
 	private static $writes = array();
@@ -52,15 +45,19 @@ final class RWGC_Agent_Write_Registry {
 	/**
 	 * Register a write capability.
 	 *
-	 * Required: id (dotted), group, label, description, provider, object_type,
-	 * input_schema (object), execute (callable: array $input, array $context
-	 * => array|WP_Error; must create or change drafts only), authorize_object
-	 * (callable: array $input, int $user_id => bool), current_revision
-	 * (callable: array $input => string|null; null when creating).
-	 * object_status (callable: string $object_id => string; the object's stored
- * status, normalised so 'draft' means not live), force_draft (callable:
- * string $object_id => bool; puts the stored object back to draft).
- * Optional: destructive (bool), touches (list of areas).
+	 * Capabilities never write. They describe a draft; Core writes it.
+	 *
+	 * Required:
+	 * - id (dotted), group, label, description, provider;
+	 * - input_schema (object schema);
+	 * - post_types: non-empty list of post types this capability may write;
+	 * - meta_keys: list of meta keys it may write (may be empty);
+	 * - prepare: callable( array $input, array $context ) returning a draft
+	 *   spec {title?, content?, excerpt?, meta?, post_type?} or WP_Error.
+	 *   It must not write anything itself;
+	 * - authorize_object: callable( array $input, int $user_id ) => bool, for
+	 *   ownership rules beyond post type and WordPress capabilities.
+	 * Optional: destructive (bool), touches (list of areas).
 	 *
 	 * @param array<string, mixed> $def Definition.
 	 * @return true|WP_Error
@@ -74,21 +71,21 @@ final class RWGC_Agent_Write_Registry {
 		if ( isset( self::$writes[ $id ] ) && self::$writes[ $id ]['provider'] !== (string) $def['provider'] ) {
 			return self::error( 'rwgc_agent_write_collision', sprintf( 'Write capability "%s" is already registered by "%s".', $id, self::$writes[ $id ]['provider'] ) );
 		}
+		$types               = array_values( array_map( 'strval', $def['post_types'] ) );
 		self::$writes[ $id ] = array(
 			'id'               => $id,
 			'group'            => (string) $def['group'],
 			'label'            => (string) $def['label'],
 			'description'      => (string) $def['description'],
 			'provider'         => (string) $def['provider'],
-			'object_type'      => (string) $def['object_type'],
+			'object_type'      => $types[0],
+			'post_types'       => $types,
+			'meta_keys'        => array_values( array_map( 'strval', $def['meta_keys'] ) ),
 			'input_schema'     => $def['input_schema'],
 			'destructive'      => ! empty( $def['destructive'] ),
 			'touches'          => isset( $def['touches'] ) ? array_values( (array) $def['touches'] ) : array(),
-			'execute'          => $def['execute'],
+			'prepare'          => $def['prepare'],
 			'authorize_object' => $def['authorize_object'],
-			'current_revision' => $def['current_revision'],
-			'object_status'    => $def['object_status'],
-			'force_draft'      => $def['force_draft'],
 		);
 		return true;
 	}
@@ -98,10 +95,13 @@ final class RWGC_Agent_Write_Registry {
 	 * @return string|null Error text, null when valid.
 	 */
 	public static function validate( array $def ) {
-		foreach ( array( 'id', 'group', 'label', 'description', 'provider', 'object_type' ) as $k ) {
+		foreach ( array( 'id', 'group', 'label', 'description', 'provider' ) as $k ) {
 			if ( empty( $def[ $k ] ) || ! is_string( $def[ $k ] ) ) {
 				return "Missing or invalid \"{$k}\".";
 			}
+		}
+		if ( ! in_array( $def['provider'], self::PROVIDERS, true ) ) {
+			return 'Only ReactWoo Geo plugins may register agent writes.';
 		}
 		if ( ! preg_match( '/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/', $def['id'] ) ) {
 			return 'The id must be dotted lowercase, for example geo.rule.save_draft.';
@@ -112,10 +112,29 @@ final class RWGC_Agent_Write_Registry {
 		if ( ! isset( $def['input_schema'] ) || ! is_array( $def['input_schema'] ) || ( $def['input_schema']['type'] ?? '' ) !== 'object' ) {
 			return 'The input_schema must be an object schema.';
 		}
-		foreach ( array( 'execute', 'authorize_object', 'current_revision', 'object_status', 'force_draft' ) as $k ) {
+		if ( empty( $def['post_types'] ) || ! is_array( $def['post_types'] ) ) {
+			return 'Declare the post_types this capability may write.';
+		}
+		foreach ( $def['post_types'] as $t ) {
+			if ( ! is_string( $t ) || ! preg_match( '/^[a-z0-9_\-]{1,20}$/', $t ) || in_array( $t, array( 'attachment', 'revision', 'nav_menu_item', 'customize_changeset', 'user_request', 'wp_global_styles', 'wp_template', 'wp_template_part', 'wp_navigation', 'product', 'product_variation', 'shop_order', 'shop_coupon', 'shop_order_refund' ), true ) ) {
+				return 'Post type not allowed for agent writes.';
+			}
+		}
+		if ( ! isset( $def['meta_keys'] ) || ! is_array( $def['meta_keys'] ) ) {
+			return 'Declare meta_keys (may be empty).';
+		}
+		foreach ( $def['meta_keys'] as $m ) {
+			if ( ! is_string( $m ) || '' === $m || self::is_forbidden_area( $m ) || preg_match( '/^_(edit_|wp_|thumbnail_id$)/', $m ) ) {
+				return 'Meta key not allowed for agent writes.';
+			}
+		}
+		foreach ( array( 'prepare', 'authorize_object' ) as $k ) {
 			if ( ! isset( $def[ $k ] ) || ! is_callable( $def[ $k ] ) ) {
 				return "Missing callable \"{$k}\".";
 			}
+		}
+		if ( isset( $def['execute'] ) ) {
+			return 'Capabilities do not write: provide prepare(), not execute().';
 		}
 		$touches = isset( $def['touches'] ) ? (array) $def['touches'] : array();
 		$bad     = array();
@@ -147,14 +166,6 @@ final class RWGC_Agent_Write_Registry {
 			}
 		}
 		return false;
-	}
-
-	/**
-	 * @param string $group Group.
-	 * @return string
-	 */
-	public static function base_capability( $group ) {
-		return self::BASE_CAPABILITIES[ (string) $group ] ?? 'manage_options';
 	}
 
 	/**

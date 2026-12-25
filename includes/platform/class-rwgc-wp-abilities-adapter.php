@@ -218,6 +218,12 @@ final class RWGC_WP_Abilities_Adapter {
 			'type'        => 'string',
 			'description' => 'Revision you read. Required when object_id is set; a mismatch is refused.',
 		);
+		$schema['properties']['idempotency_key']   = array(
+			'type'        => 'string',
+			'pattern'     => '^[A-Za-z0-9_\\-]{16,64}$',
+			'description' => 'Unique per change. A retry with the same key returns the first result and never changes anything twice.',
+		);
+		$schema['required']                        = array_values( array_unique( array_merge( isset( $schema['required'] ) && is_array( $schema['required'] ) ? $schema['required'] : array(), array( 'idempotency_key' ) ) ) );
 		$schema['properties']['status']            = array(
 			'type' => 'string',
 			'enum' => array( 'draft' ),

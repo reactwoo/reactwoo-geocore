@@ -92,6 +92,15 @@ interface RWGC_Agent_Audit_Store {
 	 * @return int Rows marked.
 	 */
 	public function mark_stale_pending( $before );
+
+	/**
+	 * The latest non-denied row for an agent's idempotency key.
+	 *
+	 * @param string $agent_id Agent.
+	 * @param string $key      Idempotency key.
+	 * @return array<string, mixed>|null
+	 */
+	public function find_by_idempotency( $agent_id, $key );
 }
 
 /**
@@ -99,7 +108,7 @@ interface RWGC_Agent_Audit_Store {
  */
 final class RWGC_Agent_Audit {
 
-	const SCHEMA_VERSION = 1;
+	const SCHEMA_VERSION = 2;
 	const VERSION_OPTION = 'rwgc_agent_audit_db';
 	const RETENTION_DAYS = 365;
 	const PURGE_HOOK     = 'rwgc_agent_audit_purge';
@@ -149,6 +158,7 @@ final class RWGC_Agent_Audit {
 			'object_type'     => substr( (string) $object_type, 0, 64 ),
 			'object_id'       => isset( $input['object_id'] ) && is_scalar( $input['object_id'] ) ? substr( (string) $input['object_id'], 0, 191 ) : '',
 			'revision_before' => isset( $input['expected_revision'] ) && is_scalar( $input['expected_revision'] ) ? substr( (string) $input['expected_revision'], 0, 64 ) : '',
+			'idempotency_key' => isset( $input['idempotency_key'] ) && is_string( $input['idempotency_key'] ) ? substr( $input['idempotency_key'], 0, 64 ) : '',
 			'input_digest'    => self::digest( $input ),
 			'outcome'         => 'pending',
 			'reason'          => '',
@@ -224,13 +234,15 @@ final class RWGC_Agent_Audit {
 			revision_before varchar(64) NOT NULL DEFAULT '',
 			revision_after varchar(64) NOT NULL DEFAULT '',
 			input_digest char(64) NOT NULL DEFAULT '',
+			idempotency_key varchar(64) NOT NULL DEFAULT '',
 			outcome varchar(16) NOT NULL DEFAULT 'pending',
 			reason varchar(64) NOT NULL DEFAULT '',
 			cloud_sync varchar(16) NOT NULL DEFAULT 'pending',
 			PRIMARY KEY  (id),
 			KEY created_outcome (created_at_gmt, outcome),
 			KEY agent_created (agent_id, created_at_gmt),
-			KEY cloud_sync (cloud_sync, id)
+			KEY cloud_sync (cloud_sync, id),
+			KEY agent_idempotency (agent_id, idempotency_key)
 			) {$charset};"
 		);
 		update_option( self::VERSION_OPTION, self::SCHEMA_VERSION, false );
@@ -326,6 +338,16 @@ final class RWGC_Agent_Audit_Wpdb_Store implements RWGC_Agent_Audit_Store {
 			delete_option( 'rwgc_agent_write_lock' );
 		}
 		$this->lock_kind = '';
+	}
+
+	/**
+	 * {@inheritdoc}
+	 */
+	public function find_by_idempotency( $agent_id, $key ) {
+		global $wpdb;
+		$t   = self::table();
+		$row = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$t} WHERE agent_id = %s AND idempotency_key = %s AND outcome <> 'denied' ORDER BY id DESC LIMIT 1", (string) $agent_id, (string) $key ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		return is_array( $row ) ? $row : null;
 	}
 
 	/**
@@ -455,6 +477,19 @@ final class RWGC_Agent_Audit_Memory_Store implements RWGC_Agent_Audit_Store {
 	 */
 	public function unlock() {
 		$this->locked = false;
+	}
+
+	/**
+	 * {@inheritdoc}
+	 */
+	public function find_by_idempotency( $agent_id, $key ) {
+		$found = null;
+		foreach ( $this->rows as $r ) {
+			if ( ( $r['agent_id'] ?? '' ) === $agent_id && ( $r['idempotency_key'] ?? '' ) === $key && 'denied' !== $r['outcome'] ) {
+				$found = $r;
+			}
+		}
+		return $found;
 	}
 
 	/**
