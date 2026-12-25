@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.9.37] - 2026-12-24
 
+### Security
+- Updates from ReactWoo are checked against the SHA-256 checksum published with the release before they are installed. A tampered download, a malformed checksum or a missing checksum stops the update, and the downloaded file is deleted. WordPress.org updates are not affected. (Decisions 417b, 420a; PR #145.)
+- On sites running the ReactWoo-channel Geo Core, WordPress.org can no longer offer to replace it with the WordPress.org build, including when the ReactWoo update check fails or times out. Stale WordPress.org update rows are removed. The WordPress.org build is unchanged. (C2, PR #145.)
+
 ### Changed
 - The updater now treats free and paid plugins differently (PR #142, Decision 416a). Free plugins from WordPress.org (Geo Core itself, or any slug added through `update_channel` or the `rwgc_satellite_updater_wporg_slugs` / `rwgc_satellite_updater_is_wporg_slug` filters) keep the icons, banners and compatibility details that WordPress.org sends, and their "View details" window is left to WordPress.org. The ReactWoo update check still decides the version and package. Paid ReactWoo plugins now show the icons, banners, changelog and compatible WordPress versions published with their release, sanitised, without empty values wiping existing ones.
 

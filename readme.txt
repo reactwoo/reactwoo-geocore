@@ -179,6 +179,8 @@ Off by default. An administrator must enable “Share anonymous experience event
 Recent releases are listed here. Older notes: https://github.com/reactwoo/reactwoo-geocore/blob/main/CHANGELOG.md and the history of this file on GitHub.
 
 = 1.9.37 =
+* **Security:** ReactWoo updates (Geo Core from ReactWoo and paid ReactWoo plugins) are checked against their published SHA-256 checksum before installing; a mismatch or missing checksum stops the update.
+* **Fixed:** ReactWoo-channel Geo Core is no longer offered the WordPress.org build as an update.
 * Changed: free WordPress.org plugins keep the icons, banners and compatibility details from WordPress.org; paid ReactWoo plugins show the icons, banners, changelog and compatible versions published with their release.
 * Fixed: WordPress no longer offers a paid ReactWoo plugin update on a site whose PHP version is too old for it.
 
