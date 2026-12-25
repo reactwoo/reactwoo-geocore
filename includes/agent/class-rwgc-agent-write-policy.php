@@ -223,12 +223,12 @@ final class RWGC_Agent_Write_Policy {
 		if ( empty( $input['object_id'] ) ) {
 			// Least privilege: WordPress's own "create posts of this type".
 			$out['object_capability'] = $port->can_create( $cap['post_types'][0] );
-			$out['object_allowed']    = (bool) call_user_func( $cap['authorize_object'], $input, (int) $user_id );
+			$out['object_allowed']    = true; // Decision 433: Core's rules only (post type fixed by the declaration).
 			return $out;
 		}
 		$id                       = (int) $input['object_id'];
 		$out['object_capability'] = $port->can_edit( $id );
-		$out['object_allowed']    = RWGC_Agent_Draft_Store::owns( $cap, $id ) && (bool) call_user_func( $cap['authorize_object'], $input, (int) $user_id );
+		$out['object_allowed']    = RWGC_Agent_Draft_Store::owns( $cap, $id );
 		if ( $out['object_allowed'] ) {
 			// Core reads status and revision itself; capabilities don't report them.
 			$out['object_is_draft']  = 'draft' === RWGC_Agent_Draft_Store::status( $id );

@@ -2,7 +2,7 @@
 /**
  * RG-102: the only code that writes for an agent.
  *
- * Capabilities never write. Their prepare() returns a draft spec; this class
+ * Capabilities never write. Core builds a draft spec from their declaration; this class
  * validates it and writes it with the post status forced to "draft", so a
  * live status never reaches the database and no publish side effects
  * (transition hooks, notifications, webhooks, pings, sitemaps) can start.
@@ -99,6 +99,9 @@ interface RWGC_Agent_Live_Port {
  */
 final class RWGC_Agent_Draft_Store {
 
+	/** Core's own meta: which provider's agent capability created the draft. */
+	const PROVENANCE = '_rwgc_agent_provider';
+
 	/** Spec fields an agent may set. */
 	const FIELDS = array( 'title' => 'post_title', 'content' => 'post_content', 'excerpt' => 'post_excerpt' );
 
@@ -165,14 +168,22 @@ final class RWGC_Agent_Draft_Store {
 	 */
 	public static function owns( array $cap, $id ) {
 		$p = self::port()->get( (int) $id );
-		return null !== $p && in_array( $p['type'], $cap['post_types'], true );
+		if ( null === $p || ! in_array( $p['type'], $cap['post_types'], true ) ) {
+			return false;
+		}
+		// Decision 433 / least privilege: by default a capability may only
+		// update drafts Core created for the same provider.
+		if ( 'any_draft' === ( $cap['scope'] ?? 'own_drafts' ) ) {
+			return true;
+		}
+		return isset( $p['meta'][ self::PROVENANCE ] ) && (string) $p['meta'][ self::PROVENANCE ] === (string) $cap['provider'];
 	}
 
 	/**
 	 * Validate a spec against the capability. Pure apart from nothing.
 	 *
 	 * @param array<string, mixed> $cap  Capability.
-	 * @param mixed                $spec prepare() result.
+	 * @param mixed                $spec Draft spec built by RWGC_Agent_Declarative.
 	 * @return string|null Error code, null when valid.
 	 */
 	public static function invalid( array $cap, $spec ) {
@@ -234,8 +245,9 @@ final class RWGC_Agent_Draft_Store {
 			$ok = $port->update_draft( (int) $object_id, $fields, $meta );
 			return array( 'ok' => (bool) $ok, 'error' => $ok ? '' : 'write_failed', 'object_id' => (int) $object_id );
 		}
-		$fields['post_type'] = isset( $spec['post_type'] ) ? (string) $spec['post_type'] : (string) $cap['post_types'][0];
-		$id                  = (int) $port->insert_draft( $fields, $meta );
+		$fields['post_type']      = isset( $spec['post_type'] ) ? (string) $spec['post_type'] : (string) $cap['post_types'][0];
+		$meta[ self::PROVENANCE ] = (string) $cap['provider'];
+		$id                       = (int) $port->insert_draft( $fields, $meta );
 		return array( 'ok' => $id > 0, 'error' => $id > 0 ? '' : 'write_failed', 'object_id' => $id );
 	}
 }

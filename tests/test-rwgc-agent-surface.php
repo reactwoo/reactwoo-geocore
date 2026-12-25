@@ -85,26 +85,16 @@ update_option( $opt, array( 'management_mode' => 'local' ) );
 rwgc_t( 'exact local: local', 'local' === RWGC_Agent_Write_Policy::management_mode() );
 
 // --- R2-5 ---
-RWGC_Agent_Write_Registry::set_provider_dir( 'reactwoo-geocore-pro', dirname( __DIR__ ) );
-$spec = static function () {
-	return array( 'title' => 'x' );
-};
-$auth = static function () {
-	return true;
-};
 foreach ( array( 'geo.rule.save_draft' => 'targeting', 'geo.page.save_version' => 'page_versions' ) as $id => $group ) {
 	$r = RWGC_Agent_Write_Registry::register(
 		array(
-			'id'               => $id,
-			'group'            => $group,
-			'label'            => $id,
-			'description'      => $id,
-			'provider'         => 'reactwoo-geocore-pro',
-			'post_types'       => array( 'rwgc_visibility_rule' ),
-			'meta_keys'        => array(),
-			'input_schema'     => array( 'type' => 'object' ),
-			'prepare'          => $spec,
-			'authorize_object' => $auth,
+			'id'          => $id,
+			'group'       => $group,
+			'label'       => $id,
+			'description' => $id,
+			'provider'    => 'reactwoo-geocore-pro',
+			'post_types'  => array( 'rwgc_visibility_rule' ),
+			'fields'      => array( 'title' => array( 'input' => 'title', 'max' => 200 ) ),
 		)
 	);
 	rwgc_t( "registered {$id}", true === $r );

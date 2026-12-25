@@ -42,85 +42,24 @@ final class RWGC_Agent_Write_Registry {
 	/** @var array<string, array<string, mixed>> */
 	private static $writes = array();
 
-	/** Constant holding each provider's plugin folder. */
-	const PROVIDER_PATHS = array(
-		'reactwoo-geocore'      => 'RWGC_PATH',
-		'reactwoo-geocore-pro'  => 'RWGCP_PATH',
-		'reactwoo-geo-commerce' => 'RWGCM_PATH',
-		'reactwoo-geo-optimise' => 'RWGO_PATH',
-	);
-
-	/** @var array<string, string> Overrides, for tests. */
-	private static $provider_dirs = array();
-
-	/**
-	 * For tests: the folder a provider's code must live in.
-	 *
-	 * @param string      $provider Provider.
-	 * @param string|null $dir      Folder, null to clear.
-	 * @return void
-	 */
-	public static function set_provider_dir( $provider, $dir ) {
-		if ( null === $dir ) {
-			unset( self::$provider_dirs[ (string) $provider ] );
-			return;
-		}
-		self::$provider_dirs[ (string) $provider ] = (string) $dir;
-	}
-
-	/**
-	 * The loaded plugin folder of a provider ('' when not loaded).
-	 *
-	 * @param string $provider Provider.
-	 * @return string
-	 */
-	public static function provider_dir( $provider ) {
-		$provider = (string) $provider;
-		if ( isset( self::$provider_dirs[ $provider ] ) ) {
-			return self::$provider_dirs[ $provider ];
-		}
-		$const = self::PROVIDER_PATHS[ $provider ] ?? '';
-		return ( '' !== $const && defined( $const ) ) ? (string) constant( $const ) : '';
-	}
-
-	/**
-	 * Whether a callable's code is declared in a file inside a folder.
-	 *
-	 * @param mixed  $callable Callable.
-	 * @param string $dir      Folder.
-	 * @return bool
-	 */
-	public static function defined_in( $callable, $dir ) {
-		try {
-			$file = ( new ReflectionFunction( Closure::fromCallable( $callable ) ) )->getFileName();
-		} catch ( \Throwable $e ) {
-			return false;
-		}
-		$file = is_string( $file ) ? realpath( $file ) : false;
-		$root = realpath( (string) $dir );
-		if ( false === $file || false === $root ) {
-			return false;
-		}
-		$root = rtrim( $root, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR;
-		return 0 === strpos( $file, $root );
-	}
-
 	/**
 	 * Register a write capability.
 	 *
 	 * Capabilities never write. They describe a draft; Core writes it.
 	 *
+	 * Decision 433: capabilities are declarative data, executed by Core's
+	 * fixed draft handler (RWGC_Agent_Declarative). No callbacks.
+	 *
 	 * Required:
 	 * - id (dotted), group, label, description, provider;
-	 * - input_schema (object schema);
-	 * - post_types: non-empty list of post types this capability may write;
-	 * - meta_keys: list of meta keys it may write (may be empty);
-	 * - prepare: callable( array $input, array $context ) returning a draft
-	 *   spec {title?, content?, excerpt?, meta?, post_type?} or WP_Error.
-	 *   It must not write anything itself;
-	 * - authorize_object: callable( array $input, int $user_id ) => bool, for
-	 *   ownership rules beyond post type and WordPress capabilities.
+	 * - post_types: non-empty list of post types this capability may write
+	 *   (the first is used when creating);
+	 * - fields and/or meta declarations (see RWGC_Agent_Declarative).
 	 * Optional: destructive (bool), touches (list of areas).
+	 * Core derives the input schema and the meta keys from the declarations.
+	 * Object permission is Core's: create needs the post type's create
+	 * capability; update needs edit_post, the provider's ownership and an
+	 * allowed post type.
 	 *
 	 * @param array<string, mixed> $def Definition.
 	 * @return true|WP_Error
@@ -143,13 +82,14 @@ final class RWGC_Agent_Write_Registry {
 			'provider'         => (string) $def['provider'],
 			'object_type'      => $types[0],
 			'post_types'       => $types,
-			'meta_keys'        => array_values( array_map( 'strval', $def['meta_keys'] ) ),
-			'input_schema'     => $def['input_schema'],
+			'meta_keys'        => array_values( array_map( 'strval', array_keys( isset( $def['meta'] ) ? (array) $def['meta'] : array() ) ) ),
+			'fields'           => isset( $def['fields'] ) ? (array) $def['fields'] : array(),
+			'meta'             => isset( $def['meta'] ) ? (array) $def['meta'] : array(),
+			'scope'            => ( isset( $def['scope'] ) && 'any_draft' === $def['scope'] ) ? 'any_draft' : 'own_drafts',
 			'destructive'      => ! empty( $def['destructive'] ),
 			'touches'          => isset( $def['touches'] ) ? array_values( (array) $def['touches'] ) : array(),
-			'prepare'          => $def['prepare'],
-			'authorize_object' => $def['authorize_object'],
 		);
+		self::$writes[ $id ]['input_schema'] = RWGC_Agent_Declarative::schema( self::$writes[ $id ] );
 		return true;
 	}
 
@@ -172,8 +112,28 @@ final class RWGC_Agent_Write_Registry {
 		if ( ! in_array( $def['group'], self::GROUPS, true ) ) {
 			return 'Unknown group.';
 		}
-		if ( ! isset( $def['input_schema'] ) || ! is_array( $def['input_schema'] ) || ( $def['input_schema']['type'] ?? '' ) !== 'object' ) {
-			return 'The input_schema must be an object schema.';
+		// Decision 433: data only. No callbacks, objects or own schema.
+		// input_schema and meta_keys, if given, are ignored: Core derives both.
+		foreach ( array( 'prepare', 'authorize_object', 'execute', 'callback' ) as $k ) {
+			if ( array_key_exists( $k, $def ) ) {
+				return "\"{$k}\" is not accepted: capabilities are declarative (fields, meta) and Core's own handler writes the draft.";
+			}
+		}
+		$has_object = static function ( $v ) use ( &$has_object ) {
+			if ( is_object( $v ) ) {
+				return true;
+			}
+			if ( is_array( $v ) ) {
+				foreach ( $v as $x ) {
+					if ( $has_object( $x ) ) {
+						return true;
+					}
+				}
+			}
+			return false;
+		};
+		if ( $has_object( $def ) ) {
+			return 'Capability definitions are data only (no objects or callbacks).';
 		}
 		if ( empty( $def['post_types'] ) || ! is_array( $def['post_types'] ) ) {
 			return 'Declare the post_types this capability may write.';
@@ -183,28 +143,16 @@ final class RWGC_Agent_Write_Registry {
 				return 'Post type not allowed for agent writes.';
 			}
 		}
-		if ( ! isset( $def['meta_keys'] ) || ! is_array( $def['meta_keys'] ) ) {
-			return 'Declare meta_keys (may be empty).';
+		if ( isset( $def['scope'] ) && ! in_array( $def['scope'], array( 'own_drafts', 'any_draft' ), true ) ) {
+			return 'scope must be own_drafts or any_draft.';
 		}
-		foreach ( $def['meta_keys'] as $m ) {
-			if ( ! is_string( $m ) || '' === $m || self::is_forbidden_area( $m ) || preg_match( '/^_(edit_|wp_|thumbnail_id$)/', $m ) ) {
+		$declared = RWGC_Agent_Declarative::invalid( $def );
+		if ( null !== $declared ) {
+			return $declared;
+		}
+		foreach ( array_keys( isset( $def['meta'] ) ? (array) $def['meta'] : array() ) as $m ) {
+			if ( ! is_string( $m ) || '' === $m || self::is_forbidden_area( $m ) || preg_match( '/^_(edit_|wp_|thumbnail_id$|rwgc_agent)/', $m ) ) {
 				return 'Meta key not allowed for agent writes.';
-			}
-		}
-		foreach ( array( 'prepare', 'authorize_object' ) as $k ) {
-			if ( ! isset( $def[ $k ] ) || ! is_callable( $def[ $k ] ) ) {
-				return "Missing callable \"{$k}\".";
-			}
-		}
-		if ( isset( $def['execute'] ) ) {
-			return 'Capabilities do not write: provide prepare(), not execute().';
-		}
-		// The provider name alone proves nothing: the code itself must live in
-		// that plugin's own folder.
-		$dir = self::provider_dir( $def['provider'] );
-		foreach ( array( 'prepare', 'authorize_object' ) as $k ) {
-			if ( '' === $dir || ! self::defined_in( $def[ $k ], $dir ) ) {
-				return "The \"{$k}\" code must be part of the {$def['provider']} plugin.";
 			}
 		}
 		$touches = isset( $def['touches'] ) ? (array) $def['touches'] : array();

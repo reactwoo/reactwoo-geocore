@@ -207,13 +207,16 @@ final class RWGC_Agent_Writes {
 			$live_before  = $port instanceof RWGC_Agent_Live_Port ? $port->live_snapshot() : null;
 			$hooks_before = RWGC_Agent_Write_Guard::hooks_snapshot();
 
-			// 1. The capability describes the change. It must not write; if it
-			// does, the publish guard is already on and the post is checked below.
+			// 1. Core's fixed handler builds the draft from the capability's
+			// declaration (Decision 433): no extension code runs here. The guard
+			// still runs in its read-only "prepare" mode as defence in depth.
 			self::$touched   = array();
 			self::$in_flight = true;
 			RWGC_Agent_Write_Guard::begin( 'prepare' );
 			try {
-				$spec = call_user_func( $cap['prepare'], $payload, $ctx );
+				// Decision 433: Core's own fixed handler; no extension code runs here.
+				$built = RWGC_Agent_Declarative::build( $cap, $payload, $target > 0 );
+				$spec  = $built['ok'] ? $built['spec'] : ( class_exists( 'WP_Error' ) ? new WP_Error( 'rwgc_agent_invalid_input', RWGC_Agent_Writes::input_message( $built ), array( 'status' => 400, 'reason' => (string) $built['error'], 'field' => (string) $built['field'] ) ) : null );
 			} catch ( \Throwable $e ) {
 				$spec = null;
 			} finally {
@@ -419,6 +422,29 @@ final class RWGC_Agent_Writes {
 		self::$final_runs  = 0;
 		self::$tripped     = array();
 		RWGC_Agent_Write_Guard::reset();
+	}
+
+	/**
+	 * Plain message for an input the declaration refuses.
+	 *
+	 * @param array<string, mixed> $built RWGC_Agent_Declarative::build() result.
+	 * @return string
+	 */
+	public static function input_message( array $built ) {
+		$f = (string) ( $built['field'] ?? '' );
+		switch ( (string) ( $built['error'] ?? '' ) ) {
+			case 'unknown_property':
+				/* translators: %s: property name */
+				return sprintf( __( '"%s" is not something this change can set.', 'reactwoo-geocore' ), $f );
+			case 'missing_property':
+				/* translators: %s: property name */
+				return sprintf( __( '"%s" is required.', 'reactwoo-geocore' ), $f );
+			case 'nothing_to_write':
+				return __( 'Nothing to change was given.', 'reactwoo-geocore' );
+			default:
+				/* translators: %s: property name */
+				return sprintf( __( '"%s" is not valid (wrong type, too long, or not an allowed value).', 'reactwoo-geocore' ), $f );
+		}
 	}
 
 	/**

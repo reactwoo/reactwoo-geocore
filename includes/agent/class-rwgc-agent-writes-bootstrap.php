@@ -24,6 +24,7 @@ final class RWGC_Agent_Writes_Bootstrap {
 	public static function load() {
 		$dir = dirname( __FILE__ ) . '/';
 		require_once $dir . 'class-rwgc-agent-write-registry.php';
+		require_once $dir . 'class-rwgc-agent-declarative.php';
 		require_once $dir . 'class-rwgc-agent-draft-store.php';
 		require_once $dir . 'class-rwgc-agent-write-guard.php';
 		require_once $dir . 'class-rwgc-agent-entitlement-snapshot.php';

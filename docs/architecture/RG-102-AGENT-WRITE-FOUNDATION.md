@@ -185,6 +185,36 @@ Mutation checks were run on the audit fail-closed, draft-result and denial-accou
 
 Real WordPress checks still needed (QA): with `transition_post_status` and `publish_*` listeners attached, confirm that a refused `wp_publish_post()` UPDATE leaves the row a draft and that no listener after the guard runs.
 
+**Decision 433: declarative draft handlers, 100% local.** Basic MCP/Abilities draft writes in Geo Core free run entirely on the site, with no call-home and no ReactWoo-side execution. Decision Cloud is optional and opt-in on top, and calls the site's own allowlisted endpoints.
+
+Capabilities are **data only**:
+- `post_types` (the first is used when creating);
+- `fields` (`title`, `content`, `excerpt`), each with `input`, `max`, `required`, `format` (`text` or `html`) and `description`;
+- `meta`, keyed by meta key, each with `input` and `type` (`string`, `integer`, `boolean` or `json`), plus `max`, `min`, `enum`, `pattern`, `required` and `description`;
+- `scope`: `own_drafts` (the default) or `any_draft`.
+
+**Registration refuses:**
+- `prepare`, `authorize_object`, `execute` and `callback`;
+- any object or closure anywhere in the definition;
+- unknown options;
+- reserved input names (`object_id`, `expected_revision`, `idempotency_key`);
+- Core's own `_rwgc_agent*` meta.
+
+**What Core does (`RWGC_Agent_Declarative`):**
+- derives the input schema (`additionalProperties: false`) and the meta keys; any `input_schema` or `meta_keys` supplied is ignored;
+- validates type, length, range, enum and pattern;
+- sanitises (`wp_kses_post` for html, `sanitize_textarea_field` for text);
+- canonicalises JSON;
+- builds the draft. That step is pure, so no extension callback runs inside the guarded write.
+
+**Object permission is Core's own:**
+- **Create:** the post type's create capability.
+- **Update:** `edit_post`, an allowed post type, and, under `own_drafts`, Core's provenance stamp `_rwgc_agent_provider` matching the provider. Core writes that stamp on every draft it creates.
+
+Input refusals return 400 with reason `unknown_property`, `missing_property`, `invalid_property` or `nothing_to_write`, plus the field name.
+
+What remains in-process is WordPress itself and other plugins' save hooks during the draft write. The allowlist, the hold, the apply-hook restore, the cron refusal and the final check below cover those.
+
 **R4-1: nothing deferred escapes (Grok 5ac).**
 - **Hold.** Once an agent write starts, the guard holds for the rest of the PHP request and is never released. While holding:
   - every `posts` or `postmeta` write is refused (`hold_post_write`);

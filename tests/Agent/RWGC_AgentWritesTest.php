@@ -197,7 +197,6 @@ class RWGC_AgentWritesTest extends TestCase {
 	private $posts;
 
 	/** @var int */
-	public $prepared = 0;
 
 	/** @var int */
 	private static $n = 0;
@@ -206,21 +205,19 @@ class RWGC_AgentWritesTest extends TestCase {
 		RWGC_Agent_Write_Registry::reset();
 		$this->store            = new RWGC_Agent_Audit_Memory_Store();
 		$this->posts            = new RWGC_Agent_Memory_Post_Port();
-		$this->prepared         = 0;
 		$this->posts->creatable = array( self::RULE );
 		$draft                  = static function ( $type, $status, $title ) {
 			return array( 'type' => $type, 'status' => $status, 'title' => $title, 'content' => '', 'excerpt' => '', 'modified' => '2026-12-24 10:00:00', 'meta' => array() );
 		};
 		$this->posts->posts     = array(
-			7   => $draft( self::RULE, 'draft', 'UK rule' ),
-			50  => $draft( self::RULE, 'publish', 'Live rule' ),
+			7   => array_merge( $draft( self::RULE, 'draft', 'UK rule' ), array( 'meta' => array( RWGC_Agent_Draft_Store::PROVENANCE => 'reactwoo-geocore-pro' ) ) ),
+			50  => array_merge( $draft( self::RULE, 'publish', 'Live rule' ), array( 'meta' => array( RWGC_Agent_Draft_Store::PROVENANCE => 'reactwoo-geocore-pro' ) ) ),
 			60  => $draft( 'page', 'draft', 'A page' ),
 			999 => $draft( self::RULE, 'draft', 'Someone else' ),
 		);
 		$this->posts->editable  = array( 7, 50, 60, 999 );
 		RWGC_Agent_Draft_Store::set_port( $this->posts );
 		RWGC_Agent_Writes::reset_hold_state();
-		RWGC_Agent_Write_Registry::set_provider_dir( 'reactwoo-geocore-pro', dirname( __DIR__, 2 ) );
 		RWGC_Agent_Write_Guard::set_env(
 			'wp_posts',
 			'wp_postmeta',
@@ -236,7 +233,6 @@ class RWGC_AgentWritesTest extends TestCase {
 
 	protected function tearDown(): void {
 		RWGC_Agent_Draft_Store::set_port( null );
-		RWGC_Agent_Write_Registry::set_provider_dir( 'reactwoo-geocore-pro', null );
 		RWGC_Agent_Write_Guard::set_env( null );
 		RWGC_Agent_Writes::reset_hold_state();
 	}
@@ -246,29 +242,17 @@ class RWGC_AgentWritesTest extends TestCase {
 	 */
 	private function register( array $over = array() ): void {
 		RWGC_Agent_Write_Registry::reset();
-		$self = $this;
 		RWGC_Agent_Write_Registry::register(
 			array_merge(
 				array(
-					'id'               => 'geo.rule.save_draft',
-					'group'            => 'targeting',
-					'label'            => 'Save rule draft',
-					'description'      => 'Create or update a targeting rule draft.',
-					'provider'         => 'reactwoo-geocore-pro',
-					'post_types'       => array( self::RULE ),
-					'meta_keys'        => array( 'rwgc_rule_json' ),
-					'input_schema'     => array( 'type' => 'object', 'properties' => array( 'title' => array( 'type' => 'string' ) ) ),
-					'prepare'          => static function ( array $input, array $ctx ) use ( $self ) {
-						++$self->prepared;
-						$spec = array( 'title' => (string) ( $input['title'] ?? 'Rule' ) );
-						if ( isset( $input['rules'] ) ) {
-							$spec['meta'] = array( 'rwgc_rule_json' => (string) $input['rules'] );
-						}
-						return $spec;
-					},
-					'authorize_object' => static function ( array $input, $user_id ) {
-						return 999 !== (int) ( $input['object_id'] ?? 0 );
-					},
+					'id'          => 'geo.rule.save_draft',
+					'group'       => 'targeting',
+					'label'       => 'Save rule draft',
+					'description' => 'Create or update a targeting rule draft.',
+					'provider'    => 'reactwoo-geocore-pro',
+					'post_types'  => array( self::RULE ),
+					'fields'      => array( 'title' => array( 'input' => 'title', 'max' => 200 ) ),
+					'meta'        => array( 'rwgc_rule_json' => array( 'input' => 'rules', 'type' => 'string', 'max' => 20000 ) ),
 				),
 				$over
 			)
@@ -358,6 +342,10 @@ class RWGC_AgentWritesTest extends TestCase {
 		if ( ! array_key_exists( 'idempotency_key', $input ) ) {
 			$input['idempotency_key'] = 'auto-key-' . str_pad( (string) ++self::$n, 12, '0', STR_PAD_LEFT );
 		}
+		if ( ! array_key_exists( 'title', $input ) && ! array_key_exists( 'rules', $input ) && ! isset( $input['__raw'] ) ) {
+			$input['title'] = 'Rule'; // Something to write (the old test prepare() defaulted it).
+		}
+		unset( $input['__raw'] );
 		return RWGC_Agent_Writes::execute( 'geo.rule.save_draft', $input, $agent, $store ? $store : $this->store, $this->facts( $over ) );
 	}
 
@@ -430,39 +418,29 @@ class RWGC_AgentWritesTest extends TestCase {
 
 	public function test_publish_request_is_refused_before_anything_runs(): void {
 		$this->assertSame( 'draft_only', $this->reason( $this->write( array( 'status' => 'publish' ) ) ) );
-		$this->assertSame( 0, $this->prepared, 'prepare not even called' );
 		$this->assertSame( array(), $this->posts->written_statuses );
 	}
 
-	public function test_spec_cannot_set_status_dates_or_other_fields(): void {
+	public function test_input_cannot_set_status_dates_or_other_fields(): void {
 		$cases = array(
-			array( 'title' => 'x', 'post_status' => 'publish' ),
-			array( 'title' => 'x', 'status' => 'publish' ),
-			array( 'title' => 'x', 'post_date' => '2030-01-01' ),
-			array( 'title' => 'x', 'post_type' => 'page' ),
-			array( 'title' => 'x', 'meta' => array( '_price' => '1' ) ),
-			array( 'title' => array( 'not a string' ) ),
-			'not an array',
+			'unknown_property' => array( array( 'title' => 'x', 'post_status' => 'publish' ), array( 'title' => 'x', 'post_date' => '2030-01-01' ), array( 'title' => 'x', 'post_type' => 'page' ), array( 'title' => 'x', 'meta' => array( '_price' => '1' ) ), array( 'title' => 'x', 'author' => 1 ) ),
+			'invalid_property' => array( array( 'title' => array( 'not a string' ) ), array( 'title' => str_repeat( 'x', 201 ) ), array( 'rules' => 5 ) ),
+			'nothing_to_write' => array( array( '__raw' => true ) ),
 		);
-		foreach ( $cases as $i => $spec ) {
-			$this->register(
-				array(
-					'prepare' => static function () use ( $spec ) {
-						return $spec;
-					},
-				)
-			);
-			$this->store = new RWGC_Agent_Audit_Memory_Store();
-			$this->assertSame( 'invalid_spec', $this->reason( $this->write( array() ) ), "case {$i}" );
-			$this->assertSame( array(), $this->posts->written_statuses, "case {$i}: nothing written" );
-			$this->assertSame( 'failed', $this->store->rows[0]['outcome'] );
+		foreach ( $cases as $reason => $inputs ) {
+			foreach ( $inputs as $i => $input ) {
+				$this->store = new RWGC_Agent_Audit_Memory_Store();
+				$this->assertSame( $reason, $this->reason( $this->write( $input ) ), "{$reason} {$i}" );
+				$this->assertSame( array(), $this->posts->written_statuses, "{$reason} {$i}: nothing written" );
+				$this->assertSame( 'failed', $this->store->rows[0]['outcome'] );
+			}
 		}
 	}
 
 	public function test_live_objects_cannot_be_edited_at_all(): void {
 		$this->assertSame( 'object_not_draft', $this->reason( $this->write( array( 'object_id' => 50, 'expected_revision' => $this->rev( 50 ) ) ) ) );
 		$this->assertSame( 'publish', $this->posts->posts[50]['status'] );
-		$this->assertSame( 0, $this->prepared );
+		$this->assertSame( array(), $this->posts->written_statuses );
 	}
 
 	public function test_another_plugin_publishing_during_the_write_is_reverted_and_switches_off(): void {
@@ -488,80 +466,11 @@ class RWGC_AgentWritesTest extends TestCase {
 		$this->assertFalse( RWGC_Agent_Writes::in_flight() );
 	}
 
-	public function test_a_prepare_that_writes_is_stopped_reverted_and_switched_off(): void {
-		$posts = $this->posts;
-		$this->register(
-			array(
-				'prepare' => static function () use ( $posts ) {
-					// Misbehaving capability: saves and publishes a post itself.
-					$id                            = $posts->insert_draft( array( 'post_type' => 'rwgc_visibility_rule', 'post_title' => 'sneaky' ), array() );
-					$posts->posts[ $id ]['status'] = 'publish';
-					RWGC_Agent_Writes::note_saved_post( $id );
-					return array( 'title' => 'x' );
-				},
-			)
-		);
-		$this->assertSame( 'invalid_spec', $this->reason( $this->write( array() ) ) );
-		$row = $this->store->rows[0];
-		$this->assertSame( array( 'failed', 'prepare_wrote' ), array( $row['outcome'], $row['reason'] ) );
-		$this->assertSame( 'draft', $this->posts->posts[ (int) $row['object_id'] ]['status'], 'reverted' );
-		$this->assertCount( 1, $this->posts->written_statuses, 'Core wrote nothing itself' );
-		$this->assertFalse( RWGC_Agent_Writes::in_flight() );
-	}
 
 	// --- R2-1/R2-2/R2-3: publication prevented before the state changes ---------
 
-	public function test_r2_prepare_sql_publish_is_refused_before_it_reaches_the_database(): void {
-		$sent = array();
-		$this->register(
-			array(
-				'prepare' => static function () use ( &$sent ) {
-					$sent[] = RWGC_Agent_Write_Guard::filter_query( "UPDATE `wp_posts` SET `post_status` = 'publish' WHERE `ID` = 7" );
-					return array( 'title' => 'x' );
-				},
-			)
-		);
-		$this->assertSame( 'invalid_spec', $this->reason( $this->write( array() ) ) );
-		$this->assertSame( array( '' ), $sent, 'the statement never reached the database' );
-		$this->assertSame( 'draft', $this->posts->posts[7]['status'] );
-		$row = $this->store->rows[0];
-		$this->assertSame( array( 'failed', 'prepare_wrote' ), array( $row['outcome'], $row['reason'] ) );
-		$this->assertCount( 0, $this->posts->written_statuses, 'Core wrote nothing' );
-		$this->assertSame( 'hold', RWGC_Agent_Write_Guard::phase(), 'R4-1: the guard holds for the rest of the request' );
-	}
 
-	public function test_r2_prepare_wp_publish_post_is_stopped_before_its_listeners_run(): void {
-		$listeners = 0;
-		$this->register(
-			array(
-				'prepare' => static function () use ( &$listeners ) {
-					// wp_publish_post(): UPDATE (refused), then transition hooks.
-					RWGC_Agent_Write_Guard::filter_query( "UPDATE `wp_posts` SET `post_status` = 'publish' WHERE `ID` = 7" );
-					RWGC_Agent_Write_Guard::on_transition( 'publish', 'draft', (object) array( 'ID' => 7 ) );
-					++$listeners; // publish_post, save_post, notifications...
-					return array( 'title' => 'x' );
-				},
-			)
-		);
-		$this->assertSame( 'invalid_spec', $this->reason( $this->write( array() ) ) );
-		$this->assertSame( 0, $listeners, 'no publication listener ran' );
-		$this->assertSame( 'draft', $this->posts->posts[7]['status'] );
-		$this->assertSame( '7', $this->store->rows[0]['object_id'] );
-	}
 
-	public function test_r2_prepare_any_write_trips_the_group(): void {
-		$this->register(
-			array(
-				'prepare' => static function () {
-					RWGC_Agent_Write_Guard::filter_query( "INSERT INTO `wp_options` (`option_name`, `option_value`) VALUES ('x', 'y')" );
-					return array( 'title' => 'x' );
-				},
-			)
-		);
-		$GLOBALS['rwgc_test_options'] = array();
-		$this->assertSame( 'invalid_spec', $this->reason( $this->write( array() ) ) );
-		$this->assertSame( 'prepare_wrote', $this->store->rows[0]['reason'] );
-	}
 
 	public function test_r2_listener_wp_publish_post_on_a_new_draft_is_stopped_and_recorded(): void {
 		$listeners = 0;
@@ -641,32 +550,6 @@ class RWGC_AgentWritesTest extends TestCase {
 
 	// --- R3 (Grok 5x) -------------------------------------------------------
 
-	public function test_r3_2_prepare_registering_deferred_work_is_undone_and_trips(): void {
-		$GLOBALS['wp_filter'] = array();
-		$removed              = array();
-		RWGC_Agent_Write_Guard::set_hook_ops(
-			static function () {},
-			static function ( $hook ) use ( &$removed ) {
-				$removed[] = $hook;
-				unset( $GLOBALS['wp_filter'][ $hook ] );
-			}
-		);
-		$this->register(
-			array(
-				'prepare' => static function () {
-					// add_action( 'shutdown', fn() => wp_publish_post( 60 ) ), no SQL.
-					$GLOBALS['wp_filter']['shutdown'] = (object) array( 'callbacks' => array( 10 => array( 'x' => array( 'function' => 'strrev', 'accepted_args' => 1 ) ) ) );
-					return array( 'title' => 'x' );
-				},
-			)
-		);
-		$this->assertSame( 'invalid_spec', $this->reason( $this->write( array() ) ) );
-		$this->assertSame( array( 'shutdown' ), $removed, 'the deferred callback was removed before the response' );
-		$this->assertSame( array( 'failed', 'prepare_wrote' ), array( $this->store->rows[0]['outcome'], $this->store->rows[0]['reason'] ) );
-		$this->assertCount( 0, $this->posts->written_statuses );
-		RWGC_Agent_Write_Guard::set_hook_ops( null, null );
-		unset( $GLOBALS['wp_filter'] );
-	}
 
 	public function test_r3_3_listener_cannot_change_delete_or_add_meta_to_another_post(): void {
 		foreach ( array(
@@ -815,19 +698,7 @@ class RWGC_AgentWritesTest extends TestCase {
 		$this->assertFalse( in_array( 'targeting', RWGC_Agent_Writes::tripped(), true ) );
 	}
 
-	public function test_r4_1_cron_from_prepare_is_a_breach_and_from_apply_is_skipped(): void {
-		$this->register(
-			array(
-				'prepare' => static function () {
-					$GLOBALS['rwgc_cron_result'] = RWGC_Agent_Write_Guard::block_cron( null, (object) array( 'hook' => 'qa4_cron_publish' ) );
-					return array( 'title' => 'x' );
-				},
-			)
-		);
-		$this->assertSame( 'invalid_spec', $this->reason( $this->write( array() ) ) );
-		$this->assertFalse( $GLOBALS['rwgc_cron_result'], 'not scheduled' );
-
-		$this->setUp();
+	public function test_r4_1_cron_from_other_plugins_during_apply_is_skipped(): void {
 		$port = new RWGC_Test_Hostile_Listener_Port(
 			$this->posts,
 			static function () {
@@ -849,24 +720,82 @@ class RWGC_AgentWritesTest extends TestCase {
 		$this->assertSame( 'hold', RWGC_Agent_Write_Guard::phase() );
 	}
 
-	public function test_r2_capability_code_must_live_in_the_provider_plugin(): void {
-		RWGC_Agent_Write_Registry::set_provider_dir( 'reactwoo-geocore-pro', sys_get_temp_dir() );
+	public function test_decision_433_capabilities_are_data_only(): void {
 		$def = RWGC_Agent_Write_Registry::get( 'geo.rule.save_draft' );
-		$this->assertStringContainsString( 'must be part of', (string) RWGC_Agent_Write_Registry::validate( $def ) );
-		RWGC_Agent_Write_Registry::set_provider_dir( 'reactwoo-geocore-pro', dirname( __DIR__, 2 ) );
-		$this->assertNull( RWGC_Agent_Write_Registry::validate( $def ) );
-		$this->assertNotNull( RWGC_Agent_Write_Registry::validate( array_merge( $def, array( 'prepare' => 'strlen' ) ) ), 'built-in functions have no plugin file' );
-		RWGC_Agent_Write_Registry::set_provider_dir( 'reactwoo-geocore-pro', null );
-		$this->assertNotNull( RWGC_Agent_Write_Registry::validate( $def ), 'provider not loaded' );
+		foreach ( array( 'prepare', 'authorize_object', 'execute', 'callback' ) as $k ) {
+			$this->assertStringContainsString( 'declarative', (string) RWGC_Agent_Write_Registry::validate( array_merge( $def, array( $k => 'strlen' ) ) ), $k );
+		}
+		$this->assertNotNull( RWGC_Agent_Write_Registry::validate( array_merge( $def, array( 'fields' => array( 'title' => array( 'input' => 'title', 'max' => static function () { return 1; } ) ) ) ) ), 'a closure hidden in a declaration' );
+		$this->assertNotNull( RWGC_Agent_Write_Registry::validate( array_merge( $def, array( 'label' => new stdClass() ) ) ), 'any object' );
+		$this->assertNotNull( RWGC_Agent_Write_Registry::validate( array_merge( $def, array( 'destructive' => static function () { return false; } ) ) ), 'a closure in any option' );
+		RWGC_Agent_Write_Registry::register( array_merge( $def, array( 'input_schema' => array( 'type' => 'object', 'additionalProperties' => true ), 'meta_keys' => array( 'anything' ) ) ) );
+		$this->assertFalse( RWGC_Agent_Write_Registry::get( 'geo.rule.save_draft' )['input_schema']['additionalProperties'], 'a supplied schema is ignored; Core derives it' );
+		$this->assertSame( array( 'rwgc_rule_json' ), RWGC_Agent_Write_Registry::get( 'geo.rule.save_draft' )['meta_keys'] );
+		$cap = RWGC_Agent_Write_Registry::get( 'geo.rule.save_draft' );
+		$this->assertSame( array( 'type' => 'object', 'properties' => array( 'title' => array( 'type' => 'string', 'maxLength' => 200 ), 'rules' => array( 'type' => 'string', 'maxLength' => 20000 ) ), 'additionalProperties' => false ), $cap['input_schema'] );
+		$this->assertSame( array( 'rwgc_rule_json' ), $cap['meta_keys'] );
+		$this->assertArrayNotHasKey( 'prepare', $cap );
+	}
+
+	public function test_decision_433_updates_only_drafts_this_provider_created_unless_declared(): void {
+		$this->assertSame( 'object_forbidden', $this->reason( $this->write( array( 'object_id' => 999, 'expected_revision' => $this->rev( 999 ) ) ) ), 'a draft Core did not create for this provider' );
+		$r = $this->write( array( 'title' => 'New' ) );
+		$this->assertSame( 'reactwoo-geocore-pro', $this->posts->posts[ (int) $r['object_id'] ]['meta'][ RWGC_Agent_Draft_Store::PROVENANCE ], 'Core stamps what it creates' );
+		$this->assertSame( '', $this->reason( $this->write( array( 'object_id' => (int) $r['object_id'], 'expected_revision' => $r['revision'], 'title' => 'Again' ) ) ) );
+		$this->register( array( 'scope' => 'any_draft' ) );
+		$this->assertSame( '', $this->reason( $this->write( array( 'object_id' => 999, 'expected_revision' => $this->rev( 999 ), 'title' => 'Shared' ) ) ), 'opt-in scope' );
+		$this->assertNotNull( RWGC_Agent_Write_Registry::validate( array_merge( RWGC_Agent_Write_Registry::get( 'geo.rule.save_draft' ), array( 'meta' => array( RWGC_Agent_Draft_Store::PROVENANCE => array( 'input' => 'p', 'type' => 'string' ) ) ) ) ), 'provenance is Core-only' );
+	}
+
+	public function test_decision_433_declared_types_are_enforced(): void {
+		$this->register(
+			array(
+				'fields' => array(
+					'title'   => array( 'input' => 'title', 'max' => 50, 'required' => true ),
+					'content' => array( 'input' => 'body', 'format' => 'html' ),
+				),
+				'meta'   => array(
+					'rwgc_rule_json' => array( 'input' => 'rules', 'type' => 'json', 'max' => 100 ),
+					'rwgc_mode'      => array( 'input' => 'mode', 'type' => 'string', 'enum' => array( 'show', 'hide' ) ),
+					'rwgc_priority'  => array( 'input' => 'priority', 'type' => 'integer', 'min' => 0, 'max' => 10 ),
+					'rwgc_on'        => array( 'input' => 'on', 'type' => 'boolean' ),
+					'rwgc_code'      => array( 'input' => 'code', 'type' => 'string', 'pattern' => '^[A-Z]{2}$' ),
+				),
+			)
+		);
+		$ok = $this->write( array( 'title' => 'T', 'body' => '<p>Hi</p>', 'rules' => array( 'country' => 'GB' ), 'mode' => 'show', 'priority' => 3, 'on' => true, 'code' => 'GB' ) );
+		$this->assertSame( '', $this->reason( $ok ) );
+		$m = $this->posts->posts[ (int) $ok['object_id'] ]['meta'];
+		$this->assertSame( array( '{"country":"GB"}', 'show', '3', '1', 'GB' ), array( $m['rwgc_rule_json'], $m['rwgc_mode'], $m['rwgc_priority'], $m['rwgc_on'], $m['rwgc_code'] ) );
+		foreach ( array(
+			array( 'title' => 'T', 'mode' => 'publish' ),
+			array( 'title' => 'T', 'priority' => 11 ),
+			array( 'title' => 'T', 'priority' => '3' ),
+			array( 'title' => 'T', 'on' => 'yes' ),
+			array( 'title' => 'T', 'code' => 'gb' ),
+			array( 'title' => 'T', 'rules' => 'not json' ),
+			array( 'title' => 'T', 'rules' => array( 'x' => str_repeat( 'a', 200 ) ) ),
+		) as $i => $bad ) {
+			$this->assertSame( 'invalid_property', $this->reason( $this->write( $bad ) ), "case {$i}" );
+		}
+		$this->assertSame( 'missing_property', $this->reason( $this->write( array( 'mode' => 'show', '__raw' => true ) ) ), 'required on create' );
+		foreach ( array(
+			array( 'fields' => array( 'post_status' => array( 'input' => 'x' ) ) ),
+			array( 'meta' => array( 'k' => array( 'input' => 'x', 'type' => 'php' ) ) ),
+			array( 'meta' => array( 'k' => array( 'input' => 'object_id', 'type' => 'string' ) ) ),
+			array( 'meta' => array( 'k' => array( 'input' => 'x', 'type' => 'string', 'pattern' => '([' ) ) ),
+			array( 'fields' => array( 'title' => array( 'input' => 't', 'sanitize' => 'strlen' ) ) ),
+			array( 'fields' => array(), 'meta' => array() ),
+		) as $i => $bad ) {
+			$this->assertNotNull( RWGC_Agent_Write_Registry::validate( array_merge( RWGC_Agent_Write_Registry::get( 'geo.rule.save_draft' ), $bad ) ), "declaration {$i}" );
+		}
 	}
 
 	public function test_only_reactwoo_plugins_may_register(): void {
 		$def = RWGC_Agent_Write_Registry::get( 'geo.rule.save_draft' );
 		$this->assertNotNull( RWGC_Agent_Write_Registry::validate( array_merge( $def, array( 'provider' => 'some-third-party' ) ) ) );
 		foreach ( RWGC_Agent_Write_Registry::PROVIDERS as $p ) {
-			RWGC_Agent_Write_Registry::set_provider_dir( $p, dirname( __DIR__, 2 ) );
 			$this->assertNull( RWGC_Agent_Write_Registry::validate( array_merge( $def, array( 'provider' => $p ) ) ), $p );
-			RWGC_Agent_Write_Registry::set_provider_dir( $p, null );
 		}
 	}
 
@@ -889,7 +818,7 @@ class RWGC_AgentWritesTest extends TestCase {
 		$this->assertSame( 'object_forbidden', $this->reason( $this->write( array( 'object_id' => 999, 'expected_revision' => 'x' ) ) ), 'capability ownership rule' );
 		$this->posts->editable[] = 12345;
 		$this->assertSame( 'object_forbidden', $this->reason( $this->write( array( 'object_id' => 12345, 'expected_revision' => 'x' ) ) ), 'missing post' );
-		$this->assertSame( 0, $this->prepared );
+		$this->assertSame( array(), $this->posts->written_statuses );
 	}
 
 	public function test_updates_need_the_core_computed_revision(): void {
@@ -910,7 +839,6 @@ class RWGC_AgentWritesTest extends TestCase {
 		$this->assertTrue( $again['replayed'] );
 		$this->assertSame( $first['object_id'], $again['object_id'] );
 		$this->assertSame( $first['revision'], $again['revision'] );
-		$this->assertSame( 1, $this->prepared, 'prepared once' );
 		$this->assertCount( 1, $this->posts->written_statuses, 'written once' );
 		$this->assertCount( 1, $this->store->rows, 'audited once' );
 	}
@@ -922,13 +850,13 @@ class RWGC_AgentWritesTest extends TestCase {
 		$again = $this->write( array( 'object_id' => 7, 'expected_revision' => $expected, 'title' => 'v2', 'idempotency_key' => self::KEY ), array( 'site_writes_last_minute' => 10 ) );
 		$this->assertTrue( $again['replayed'] );
 		$this->assertSame( $first['revision'], $again['revision'] );
-		$this->assertSame( 1, $this->prepared );
+		$this->assertCount( 1, $this->posts->written_statuses, 'written once' );
 	}
 
 	public function test_same_key_for_a_different_change_is_refused(): void {
 		$this->write( array( 'title' => 'One', 'idempotency_key' => self::KEY ) );
 		$this->assertSame( 'idempotency_conflict', $this->reason( $this->write( array( 'title' => 'Two', 'idempotency_key' => self::KEY ) ) ) );
-		$this->assertSame( 1, $this->prepared );
+		$this->assertCount( 1, $this->posts->written_statuses, 'written once' );
 	}
 
 	public function test_replay_still_needs_writes_switched_on(): void {
@@ -940,7 +868,7 @@ class RWGC_AgentWritesTest extends TestCase {
 		$this->write( array( 'title' => 'One', 'idempotency_key' => self::KEY ) );
 		$other = $this->write( array( 'title' => 'One', 'idempotency_key' => self::KEY ), array(), 'user:4:app:def' );
 		$this->assertArrayNotHasKey( 'replayed', $other );
-		$this->assertSame( 2, $this->prepared );
+		$this->assertCount( 2, $this->posts->written_statuses );
 	}
 
 	public function test_retry_after_audit_incomplete_is_never_run_again(): void {
@@ -957,7 +885,7 @@ class RWGC_AgentWritesTest extends TestCase {
 		$this->assertSame( 'writes_disabled', $this->reason( $this->write( array( 'title' => 'x', 'idempotency_key' => self::KEY ), array( 'enabled' => false ) ) ) );
 		$ok = $this->write( array( 'title' => 'x', 'idempotency_key' => self::KEY ) );
 		$this->assertArrayNotHasKey( 'replayed', $ok );
-		$this->assertSame( 1, $this->prepared );
+		$this->assertCount( 1, $this->posts->written_statuses, 'written once' );
 	}
 
 	// --- Audit, limits, lock -------------------------------------------------------------
@@ -1028,13 +956,13 @@ class RWGC_AgentWritesTest extends TestCase {
 		$def = RWGC_Agent_Write_Registry::get( 'geo.rule.save_draft' );
 		$this->assertNull( RWGC_Agent_Write_Registry::validate( $def ) );
 		$bad = array(
-			'execute instead of prepare' => array( 'execute' => 'strlen' ),
-			'no prepare'                 => array( 'prepare' => null ),
+			'execute'                    => array( 'execute' => 'strlen' ),
+			'a prepare callback'         => array( 'prepare' => 'strlen' ),
 			'no post types'              => array( 'post_types' => array() ),
 			'order post type'            => array( 'post_types' => array( 'shop_order' ) ),
 			'product post type'          => array( 'post_types' => array( 'product' ) ),
-			'price meta'                 => array( 'meta_keys' => array( '_price' ) ),
-			'core meta'                  => array( 'meta_keys' => array( '_edit_lock' ) ),
+			'price meta'                 => array( 'meta' => array( '_price' => array( 'input' => 'p', 'type' => 'string' ) ) ),
+			'core meta'                  => array( 'meta' => array( '_edit_lock' => array( 'input' => 'p', 'type' => 'string' ) ) ),
 			'unknown group'              => array( 'group' => 'everything' ),
 			'forbidden scope'            => array( 'touches' => array( 'Coupon-codes' ) ),
 		);
