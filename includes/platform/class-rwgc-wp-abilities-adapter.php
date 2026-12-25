@@ -149,6 +149,13 @@ final class RWGC_WP_Abilities_Adapter {
 			if ( ! RWGC_Agent_Write_Policy::group_switched_on( $cap['group'] ) ) {
 				continue;
 			}
+			// RG102-5: hide from a known user who could not use it. An
+			// application-password user may not be resolved yet at this point,
+			// so an unknown user still sees the definition; every call is
+			// refused by permission_callback and the policy anyway.
+			if ( function_exists( 'get_current_user_id' ) && get_current_user_id() > 0 && ! RWGC_Agent_Write_Policy::user_can_group( $cap['group'] ) ) {
+				continue;
+			}
 			$name = self::ability_name( $id );
 			if ( '' === $name ) {
 				continue;
@@ -174,7 +181,7 @@ final class RWGC_WP_Abilities_Adapter {
 				},
 				'permission_callback' => static function ( $input = null ) use ( $group ) {
 					unset( $input );
-					return function_exists( 'current_user_can' ) && current_user_can( RWGC_Agent_Write_Registry::wp_capability( $group ) );
+					return RWGC_Agent_Write_Policy::user_can_group( $group );
 				},
 				'meta'                => array(
 					'annotations'  => array(

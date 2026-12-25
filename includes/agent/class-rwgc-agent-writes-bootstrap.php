@@ -37,6 +37,9 @@ final class RWGC_Agent_Writes_Bootstrap {
 		self::load();
 		add_action( 'admin_init', array( 'RWGC_Agent_Audit', 'install' ) );
 		add_action( RWGC_Agent_Audit::PURGE_HOOK, array( 'RWGC_Agent_Audit', 'purge' ) );
+		add_action( RWGC_Agent_Audit::PURGE_HOOK, array( 'RWGC_Agent_Audit', 'reconcile' ) );
+		// RG102-1: no post can be saved as live while an agent write runs.
+		add_filter( 'wp_insert_post_data', array( 'RWGC_Agent_Writes', 'guard_post_status' ), PHP_INT_MAX );
 		add_action( 'init', array( __CLASS__, 'schedule' ) );
 		/**
 		 * Satellites register agent write capabilities here.

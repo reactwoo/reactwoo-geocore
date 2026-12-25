@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - 10 writes a minute per site and 100 a day per agent;
   - a durable, shared audit table that blocks writes when it can't record them, kept 12 months.
 
+  Core enforces human publication itself: it blocks posts from being published while an agent write runs, checks the stored status afterwards, reverts anything live and switches the group off. Agents can't edit live objects, and a failed audit close-out is never reported as success.
+
   Cloud audit forwarding waits for the Decision Cloud contract. See `docs/architecture/RG-102-AGENT-WRITE-FOUNDATION.md`.
 
 ## [1.9.37] - 2026-12-24

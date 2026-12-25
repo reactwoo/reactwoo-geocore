@@ -26,9 +26,25 @@ final class RWGC_Agent_Write_Registry {
 	const GROUPS = array( 'targeting', 'page_versions', 'experiments', 'commerce' );
 
 	/**
-	 * Areas no v1 agent write may touch (approved commerce scope).
+	 * Areas no v1 agent write may touch (approved commerce scope). Compared
+	 * after normalising case, spacing, punctuation and plurals.
 	 */
-	const FORBIDDEN_AREAS = array( 'prices', 'coupons', 'checkout', 'payments', 'shipping', 'tax', 'orders', 'inventory' );
+	const FORBIDDEN_AREAS = array( 'prices', 'discounts', 'coupons', 'checkout', 'payments', 'shipping', 'tax', 'orders', 'inventory' );
+
+	/** Normalised forms (and synonyms) of the forbidden areas. */
+	const FORBIDDEN_TOKENS = array( 'price', 'pricing', 'discount', 'sale', 'coupon', 'checkout', 'payment', 'gateway', 'shipping', 'tax', 'taxation', 'order', 'inventory', 'stock' );
+
+	/**
+	 * Base WordPress capability each group also needs, so a role downgrade
+	 * removes agent access even if the dedicated capability was granted to the
+	 * user directly.
+	 */
+	const BASE_CAPABILITIES = array(
+		'targeting'     => 'manage_options',
+		'page_versions' => 'edit_pages',
+		'experiments'   => 'manage_options',
+		'commerce'      => 'manage_woocommerce',
+	);
 
 	/** @var array<string, array<string, mixed>> */
 	private static $writes = array();
@@ -41,7 +57,10 @@ final class RWGC_Agent_Write_Registry {
 	 * => array|WP_Error; must create or change drafts only), authorize_object
 	 * (callable: array $input, int $user_id => bool), current_revision
 	 * (callable: array $input => string|null; null when creating).
-	 * Optional: destructive (bool), touches (list of areas).
+	 * object_status (callable: string $object_id => string; the object's stored
+ * status, normalised so 'draft' means not live), force_draft (callable:
+ * string $object_id => bool; puts the stored object back to draft).
+ * Optional: destructive (bool), touches (list of areas).
 	 *
 	 * @param array<string, mixed> $def Definition.
 	 * @return true|WP_Error
@@ -68,6 +87,8 @@ final class RWGC_Agent_Write_Registry {
 			'execute'          => $def['execute'],
 			'authorize_object' => $def['authorize_object'],
 			'current_revision' => $def['current_revision'],
+			'object_status'    => $def['object_status'],
+			'force_draft'      => $def['force_draft'],
 		);
 		return true;
 	}
@@ -91,17 +112,49 @@ final class RWGC_Agent_Write_Registry {
 		if ( ! isset( $def['input_schema'] ) || ! is_array( $def['input_schema'] ) || ( $def['input_schema']['type'] ?? '' ) !== 'object' ) {
 			return 'The input_schema must be an object schema.';
 		}
-		foreach ( array( 'execute', 'authorize_object', 'current_revision' ) as $k ) {
+		foreach ( array( 'execute', 'authorize_object', 'current_revision', 'object_status', 'force_draft' ) as $k ) {
 			if ( ! isset( $def[ $k ] ) || ! is_callable( $def[ $k ] ) ) {
 				return "Missing callable \"{$k}\".";
 			}
 		}
 		$touches = isset( $def['touches'] ) ? (array) $def['touches'] : array();
-		$bad     = array_values( array_intersect( array_map( 'strval', $touches ), self::FORBIDDEN_AREAS ) );
+		$bad     = array();
+		foreach ( $touches as $area ) {
+			if ( ! is_string( $area ) || self::is_forbidden_area( $area ) ) {
+				$bad[] = is_string( $area ) ? trim( $area ) : '(invalid)';
+			}
+		}
 		if ( array() !== $bad ) {
 			return 'Agent writes may not touch: ' . implode( ', ', $bad ) . '.';
 		}
 		return null;
+	}
+
+	/**
+	 * Whether an area name falls in the forbidden scope, ignoring case,
+	 * spacing, punctuation and plural endings.
+	 *
+	 * @param string $area Area.
+	 * @return bool
+	 */
+	public static function is_forbidden_area( $area ) {
+		$words = preg_split( '/[^a-z]+/', strtolower( (string) $area ), -1, PREG_SPLIT_NO_EMPTY );
+		foreach ( (array) $words as $w ) {
+			foreach ( array( $w, preg_replace( '/(es|s)$/', '', $w ), preg_replace( '/s$/', '', $w ) ) as $form ) {
+				if ( in_array( $form, self::FORBIDDEN_TOKENS, true ) ) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * @param string $group Group.
+	 * @return string
+	 */
+	public static function base_capability( $group ) {
+		return self::BASE_CAPABILITIES[ (string) $group ] ?? 'manage_options';
 	}
 
 	/**
