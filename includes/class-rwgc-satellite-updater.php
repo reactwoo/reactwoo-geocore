@@ -675,17 +675,22 @@ class RWGC_Satellite_Updater {
 		}
 		$url = $fresh['url'];
 
-		// sha256 from the same fresh /updates/check. Absent or empty: no hash to check,
-		// keep the previous behaviour and let WordPress download the zip.
-		$expected = null;
-		if ( array_key_exists( 'sha256', $fresh ) && null !== $fresh['sha256'] && '' !== $fresh['sha256'] ) {
-			$expected = is_string( $fresh['sha256'] ) ? strtolower( trim( $fresh['sha256'] ) ) : '';
-			if ( ! preg_match( '/^[0-9a-f]{64}$/', $expected ) ) {
-				return new WP_Error(
-					'rwgc_updater_sha256_invalid',
-					__( 'ReactWoo returned an invalid checksum for this update, so it was not installed.', 'reactwoo-geocore' )
-				);
-			}
+		// Fail closed (420a D13): every reactwoo-update:// package is served by
+		// api.reactwoo.com, so it must carry a valid sha256 from the same fresh
+		// /updates/check. Missing, null, or empty: reject before download. A non-string
+		// or non-hex value is rejected as invalid below.
+		if ( ! array_key_exists( 'sha256', $fresh ) || null === $fresh['sha256'] || ( is_string( $fresh['sha256'] ) && '' === trim( $fresh['sha256'] ) ) ) {
+			return new WP_Error(
+				'rwgc_updater_sha256_missing',
+				__( 'ReactWoo did not return a checksum for this update, so it was not installed. Try again later.', 'reactwoo-geocore' )
+			);
+		}
+		$expected = is_string( $fresh['sha256'] ) ? strtolower( trim( $fresh['sha256'] ) ) : '';
+		if ( ! preg_match( '/^[0-9a-f]{64}$/', $expected ) ) {
+			return new WP_Error(
+				'rwgc_updater_sha256_invalid',
+				__( 'ReactWoo returned an invalid checksum for this update, so it was not installed.', 'reactwoo-geocore' )
+			);
 		}
 
 		if ( ! function_exists( 'download_url' ) && defined( 'ABSPATH' ) ) {
@@ -698,7 +703,7 @@ class RWGC_Satellite_Updater {
 			);
 		}
 		$file = download_url( $url, 300 );
-		if ( null === $expected || is_wp_error( $file ) ) {
+		if ( is_wp_error( $file ) ) {
 			return $file;
 		}
 		if ( ! is_string( $file ) || '' === $file ) {

@@ -307,18 +307,47 @@ final class RWGC_SatelliteUpdaterIntegrityTest extends TestCase {
 		);
 	}
 
-	public function test_absent_sha256_keeps_previous_download_behaviour(): void {
-		$GLOBALS['rwgc_upd_check'] = $this->offer();
-		$file = $this->download();
-		$this->assertIsString( $file );
-		$this->assertFileExists( $file );
+	/**
+	 * @dataProvider missing_hashes
+	 *
+	 * @param bool  $present Whether the response includes sha256.
+	 * @param mixed $value   sha256 value when present.
+	 */
+	public function test_missing_or_empty_sha256_fails_closed_before_download( bool $present, $value ): void {
+		$offer = $this->offer();
+		if ( $present ) {
+			$offer['sha256'] = $value;
+		}
+		$GLOBALS['rwgc_upd_check'] = $offer;
+		$result = $this->download();
+		$this->assertInstanceOf( WP_Error::class, $result );
+		$this->assertSame( 'rwgc_updater_sha256_missing', $result->get_error_code() );
+		$this->assertSame( array(), $GLOBALS['rwgc_upd_downloads'], 'nothing is downloaded without a checksum' );
 	}
 
-	public function test_empty_sha256_keeps_previous_download_behaviour(): void {
+	public function missing_hashes(): array {
+		return array(
+			'absent'     => array( false, null ),
+			'null'       => array( true, null ),
+			'empty'      => array( true, '' ),
+			'whitespace' => array( true, '   ' ),
+		);
+	}
+
+	public function test_paid_satellite_missing_sha256_fails_closed_before_download(): void {
+		$GLOBALS['rwgc_upd_check'] = $this->offer();
+		$result = $this->download( 'reactwoo-geo-commerce', '0.10.7' );
+		$this->assertInstanceOf( WP_Error::class, $result );
+		$this->assertSame( 'rwgc_updater_sha256_missing', $result->get_error_code() );
+		$this->assertSame( array(), $GLOBALS['rwgc_upd_downloads'] );
+	}
+
+	public function test_paid_satellite_empty_sha256_fails_closed_before_download(): void {
 		$GLOBALS['rwgc_upd_check'] = $this->offer( array( 'sha256' => '' ) );
-		$file = $this->download();
-		$this->assertIsString( $file );
-		$this->assertFileExists( $file );
+		$result = $this->download( 'reactwoo-geo-commerce', '0.10.7' );
+		$this->assertInstanceOf( WP_Error::class, $result );
+		$this->assertSame( 'rwgc_updater_sha256_missing', $result->get_error_code() );
+		$this->assertSame( array(), $GLOBALS['rwgc_upd_downloads'] );
 	}
 
 	public function test_download_error_is_returned_unchanged(): void {
