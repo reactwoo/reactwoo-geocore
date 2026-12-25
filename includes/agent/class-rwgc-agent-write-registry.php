@@ -42,6 +42,69 @@ final class RWGC_Agent_Write_Registry {
 	/** @var array<string, array<string, mixed>> */
 	private static $writes = array();
 
+	/** Constant holding each provider's plugin folder. */
+	const PROVIDER_PATHS = array(
+		'reactwoo-geocore'      => 'RWGC_PATH',
+		'reactwoo-geocore-pro'  => 'RWGCP_PATH',
+		'reactwoo-geo-commerce' => 'RWGCM_PATH',
+		'reactwoo-geo-optimise' => 'RWGO_PATH',
+	);
+
+	/** @var array<string, string> Overrides, for tests. */
+	private static $provider_dirs = array();
+
+	/**
+	 * For tests: the folder a provider's code must live in.
+	 *
+	 * @param string      $provider Provider.
+	 * @param string|null $dir      Folder, null to clear.
+	 * @return void
+	 */
+	public static function set_provider_dir( $provider, $dir ) {
+		if ( null === $dir ) {
+			unset( self::$provider_dirs[ (string) $provider ] );
+			return;
+		}
+		self::$provider_dirs[ (string) $provider ] = (string) $dir;
+	}
+
+	/**
+	 * The loaded plugin folder of a provider ('' when not loaded).
+	 *
+	 * @param string $provider Provider.
+	 * @return string
+	 */
+	public static function provider_dir( $provider ) {
+		$provider = (string) $provider;
+		if ( isset( self::$provider_dirs[ $provider ] ) ) {
+			return self::$provider_dirs[ $provider ];
+		}
+		$const = self::PROVIDER_PATHS[ $provider ] ?? '';
+		return ( '' !== $const && defined( $const ) ) ? (string) constant( $const ) : '';
+	}
+
+	/**
+	 * Whether a callable's code is declared in a file inside a folder.
+	 *
+	 * @param mixed  $callable Callable.
+	 * @param string $dir      Folder.
+	 * @return bool
+	 */
+	public static function defined_in( $callable, $dir ) {
+		try {
+			$file = ( new ReflectionFunction( Closure::fromCallable( $callable ) ) )->getFileName();
+		} catch ( \Throwable $e ) {
+			return false;
+		}
+		$file = is_string( $file ) ? realpath( $file ) : false;
+		$root = realpath( (string) $dir );
+		if ( false === $file || false === $root ) {
+			return false;
+		}
+		$root = rtrim( $root, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR;
+		return 0 === strpos( $file, $root );
+	}
+
 	/**
 	 * Register a write capability.
 	 *
@@ -135,6 +198,14 @@ final class RWGC_Agent_Write_Registry {
 		}
 		if ( isset( $def['execute'] ) ) {
 			return 'Capabilities do not write: provide prepare(), not execute().';
+		}
+		// The provider name alone proves nothing: the code itself must live in
+		// that plugin's own folder.
+		$dir = self::provider_dir( $def['provider'] );
+		foreach ( array( 'prepare', 'authorize_object' ) as $k ) {
+			if ( '' === $dir || ! self::defined_in( $def[ $k ], $dir ) ) {
+				return "The \"{$k}\" code must be part of the {$def['provider']} plugin.";
+			}
 		}
 		$touches = isset( $def['touches'] ) ? (array) $def['touches'] : array();
 		$bad     = array();

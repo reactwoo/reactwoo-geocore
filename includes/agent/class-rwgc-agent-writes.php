@@ -174,15 +174,18 @@ final class RWGC_Agent_Writes {
 			// does, the publish guard is already on and the post is checked below.
 			self::$touched   = array();
 			self::$in_flight = true;
+			RWGC_Agent_Write_Guard::begin( 'prepare' );
 			try {
 				$spec = call_user_func( $cap['prepare'], $payload, $ctx );
 			} catch ( \Throwable $e ) {
 				$spec = null;
 			} finally {
 				self::$in_flight = false;
+				RWGC_Agent_Write_Guard::end();
 			}
-			$stray = array_keys( self::$touched );
-			if ( array() !== $stray ) {
+			$stray   = array_values( array_unique( array_merge( array_keys( self::$touched ), RWGC_Agent_Write_Guard::seen() ) ) );
+			$refused = RWGC_Agent_Write_Guard::blocked();
+			if ( array() !== $stray || array() !== $refused ) {
 				// Contract breach: prepare() wrote something. Revert anything
 				// live, record it and switch the group off.
 				foreach ( $stray as $oid ) {
@@ -191,7 +194,7 @@ final class RWGC_Agent_Writes {
 					}
 				}
 				self::trip_group( $cap['group'], $capability_id );
-				$store->finish( $audit_id, 'failed', array( 'reason' => 'prepare_wrote', 'object_id' => (string) $stray[0] ) );
+				$store->finish( $audit_id, 'failed', array( 'reason' => 'prepare_wrote', 'object_id' => array() === $stray ? '' : (string) $stray[0] ) );
 				return self::error( 'invalid_spec', __( 'The change tried to write directly instead of describing a draft. It was stopped and agent changes of this kind were switched off.', 'reactwoo-geocore' ) );
 			}
 			if ( class_exists( 'WP_Error' ) && $spec instanceof WP_Error ) {
@@ -205,20 +208,39 @@ final class RWGC_Agent_Writes {
 			}
 
 			// 2. Core writes it, as a draft, before any live state can exist.
+			// The guard refuses any SQL or transition that would make a post
+			// live while this runs, including from other plugins' hooks.
 			self::$touched   = array();
 			self::$in_flight = true;
+			RWGC_Agent_Write_Guard::begin( 'apply' );
 			try {
 				$applied = RWGC_Agent_Draft_Store::apply( $cap, $spec, $target );
 			} catch ( \Throwable $e ) {
 				$applied = array( 'ok' => false, 'error' => 'exception', 'object_id' => 0 );
 			} finally {
 				self::$in_flight = false;
+				RWGC_Agent_Write_Guard::end();
+			}
+			$involved = array_values( array_unique( array_filter( array_merge( array( (int) $applied['object_id'], $target ), array_keys( self::$touched ), RWGC_Agent_Write_Guard::seen() ) ) ) );
+			$first    = array() === $involved ? '' : (string) $involved[0];
+
+			// 3. Something tried to publish during the write. The guard stopped
+			// it before the state changed; switch the group off and fail.
+			if ( array() !== RWGC_Agent_Write_Guard::blocked() ) {
+				foreach ( $involved as $oid ) {
+					if ( '' !== RWGC_Agent_Draft_Store::status( $oid ) && 'draft' !== RWGC_Agent_Draft_Store::status( $oid ) ) {
+						RWGC_Agent_Draft_Store::port()->force_draft( $oid );
+					}
+				}
+				self::trip_group( $cap['group'], $capability_id );
+				$store->finish( $audit_id, 'failed', array( 'reason' => 'publish_prevented', 'object_id' => $first ) );
+				return self::error( 'publish_blocked', __( 'Something tried to make an item live during the change. It was stopped before anything went live, and agent changes of this kind were switched off.', 'reactwoo-geocore' ) );
 			}
 
-			// 3. Defence in depth: re-read what is stored (another plugin could
+			// 4. Defence in depth: re-read what is stored (another plugin could
 			// have changed it during the write). Revert and switch the group off.
 			$live = array();
-			foreach ( array_unique( array_filter( array_merge( array( (int) $applied['object_id'], $target ), array_keys( self::$touched ) ) ) ) as $oid ) {
+			foreach ( $involved as $oid ) {
 				if ( 'draft' !== RWGC_Agent_Draft_Store::status( $oid ) ) {
 					$live[] = (int) $oid;
 				}
@@ -237,7 +259,7 @@ final class RWGC_Agent_Writes {
 			}
 
 			if ( ! $applied['ok'] ) {
-				$store->finish( $audit_id, 'failed', array( 'reason' => (string) $applied['error'] ) );
+				$store->finish( $audit_id, 'failed', array( 'reason' => (string) $applied['error'], 'object_id' => $first ) );
 				return self::error( 'object_not_draft' === $applied['error'] ? 'object_not_draft' : 'execution_failed', 'object_not_draft' === $applied['error'] ? RWGC_Agent_Write_Policy::message( 'object_not_draft' ) : __( 'The change could not be made.', 'reactwoo-geocore' ) );
 			}
 
