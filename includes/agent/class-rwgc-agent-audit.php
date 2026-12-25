@@ -412,6 +412,20 @@ final class RWGC_Agent_Audit_Wpdb_Store implements RWGC_Agent_Audit_Store {
 	}
 
 	/**
+	 * R3-6: record the object on a still-pending row, so it can be found even
+	 * if the close-out later fails.
+	 *
+	 * @param int    $id        Row.
+	 * @param string $object_id Object.
+	 * @return bool
+	 */
+	public function note_object( $id, $object_id ) {
+		global $wpdb;
+		$n = $wpdb->update( self::table(), array( 'object_id' => substr( (string) $object_id, 0, 191 ) ), array( 'id' => (int) $id, 'outcome' => 'pending' ), array( '%s' ), array( '%d', '%s' ) );
+		return is_int( $n ) && $n >= 0;
+	}
+
+	/**
 	 * {@inheritdoc}
 	 */
 	public function deny( array $row ) {
@@ -533,6 +547,23 @@ final class RWGC_Agent_Audit_Memory_Store implements RWGC_Agent_Audit_Store {
 		foreach ( $this->rows as $i => $r ) {
 			if ( $r['id'] === (int) $id && 'pending' === $r['outcome'] ) {
 				$this->rows[ $i ] = array_merge( $r, array_intersect_key( $fields, array_flip( array( 'reason', 'object_id', 'revision_after' ) ) ), array( 'outcome' => $outcome ) );
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * R3-6: record the object on a still-pending row.
+	 *
+	 * @param int    $id        Row.
+	 * @param string $object_id Object.
+	 * @return bool
+	 */
+	public function note_object( $id, $object_id ) {
+		foreach ( $this->rows as $i => $r ) {
+			if ( $r['id'] === (int) $id && 'pending' === $r['outcome'] ) {
+				$this->rows[ $i ]['object_id'] = (string) $object_id;
 				return true;
 			}
 		}

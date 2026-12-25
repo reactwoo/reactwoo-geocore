@@ -58,22 +58,6 @@ interface RWGC_Agent_Post_Port {
 	public function force_draft( $id );
 
 	/**
-	 * Live posts and the fields an agent write must not change.
-	 *
-	 * @return array<int, array{status:string, title:string, content:string, excerpt:string, meta:array<string,mixed>}>
-	 */
-	public function live_snapshot();
-
-	/**
-	 * Restore a previously live post after a blocked mutation.
-	 *
-	 * @param int                  $id  Post.
-	 * @param array<string, mixed> $row Snapshot row.
-	 * @return bool
-	 */
-	public function restore_live( $id, array $row );
-
-	/**
 	 * Whether the current user may create posts of a type.
 	 *
 	 * @param string $type Post type.
@@ -88,6 +72,26 @@ interface RWGC_Agent_Post_Port {
 	 * @return bool
 	 */
 	public function can_edit( $id );
+}
+
+/**
+ * Live-set snapshots (R3 safety net): what is published, scheduled or private.
+ */
+interface RWGC_Agent_Live_Port {
+
+	/**
+	 * @return array{sum:string, ids:array<int,string>} ids: id => "status|fingerprint".
+	 */
+	public function live_snapshot();
+
+	/**
+	 * Put a post back to an earlier status without firing publish hooks.
+	 *
+	 * @param int    $id     Post.
+	 * @param string $status Status.
+	 * @return bool
+	 */
+	public function restore_status( $id, $status );
 }
 
 /**
@@ -130,69 +134,6 @@ final class RWGC_Agent_Draft_Store {
 	public static function status( $id ) {
 		$p = self::port()->get( (int) $id );
 		return null === $p ? '' : (string) $p['status'];
-	}
-
-	/**
-	 * @return array<int, array<string, mixed>>
-	 */
-	public static function live_snapshot() {
-		return self::port()->live_snapshot();
-	}
-
-	/**
-	 * Ids of live posts whose stored fields no longer match the snapshot,
-	 * including posts that were unpublished, edited, or deleted.
-	 *
-	 * @param array<int, array<string, mixed>> $before Snapshot.
-	 * @return list<int>
-	 */
-	public static function live_drift( array $before ) {
-		$drift = array();
-		$port  = self::port();
-		foreach ( $before as $id => $row ) {
-			$now = $port->get( (int) $id );
-			if ( null === $now ) {
-				$drift[] = (int) $id;
-				continue;
-			}
-			foreach ( array( 'status', 'title', 'content', 'excerpt' ) as $field ) {
-				if ( (string) ( $now[ $field ] ?? '' ) !== (string) ( $row[ $field ] ?? '' ) ) {
-					$drift[] = (int) $id;
-					continue 2;
-				}
-			}
-			if ( wp_json_encode( $now['meta'] ?? array() ) !== wp_json_encode( $row['meta'] ?? array() ) ) {
-				$drift[] = (int) $id;
-			}
-		}
-		foreach ( $port->live_snapshot() as $id => $row ) {
-			if ( ! isset( $before[ $id ] ) ) {
-				$drift[] = (int) $id;
-			}
-		}
-		return array_values( array_unique( $drift ) );
-	}
-
-	/**
-	 * Put drifted live posts back to the snapshot.
-	 *
-	 * @param array<int, array<string, mixed>> $before Snapshot.
-	 * @param list<int>                        $ids    Drifted ids.
-	 * @return bool Whether every restore succeeded.
-	 */
-	public static function restore_live( array $before, array $ids ) {
-		$ok = true;
-		foreach ( $ids as $id ) {
-			if ( ! isset( $before[ $id ] ) ) {
-				if ( in_array( self::status( $id ), RWGC_Agent_Write_Guard::LIVE, true ) ) {
-					self::port()->force_draft( $id );
-					$ok = $ok && 'draft' === self::status( $id );
-				}
-				continue;
-			}
-			$ok = self::port()->restore_live( (int) $id, $before[ $id ] ) && $ok;
-		}
-		return $ok;
 	}
 
 	/**
@@ -303,7 +244,39 @@ final class RWGC_Agent_Draft_Store {
  * WordPress implementation. Every write passes post_status "draft"
  * explicitly and runs inside RWGC_Agent_Writes' publish guard.
  */
-final class RWGC_Agent_WP_Post_Port implements RWGC_Agent_Post_Port {
+final class RWGC_Agent_WP_Post_Port implements RWGC_Agent_Post_Port, RWGC_Agent_Live_Port {
+
+	/**
+	 * {@inheritdoc}
+	 */
+	public function live_snapshot() {
+		global $wpdb;
+		$ids = array();
+		if ( is_object( $wpdb ) && method_exists( $wpdb, 'get_results' ) ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- core table, constant list.
+			$rows = $wpdb->get_results( "SELECT ID, post_status, MD5(CONCAT_WS('|', post_status, post_modified_gmt, post_name, post_parent, menu_order, post_password, post_type, post_title, post_content, post_excerpt)) AS f FROM {$wpdb->posts} WHERE post_status IN ('publish','future','private') AND post_type <> 'revision'", ARRAY_A );
+			foreach ( (array) $rows as $r ) {
+				$ids[ (int) $r['ID'] ] = $r['post_status'] . '|' . $r['f'];
+			}
+		}
+		ksort( $ids );
+		return array( 'sum' => md5( (string) wp_json_encode( $ids ) ), 'ids' => $ids );
+	}
+
+	/**
+	 * {@inheritdoc}
+	 */
+	public function restore_status( $id, $status ) {
+		global $wpdb;
+		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'update' ) ) {
+			return false;
+		}
+		$n = $wpdb->update( $wpdb->posts, array( 'post_status' => (string) $status ), array( 'ID' => (int) $id ), array( '%s' ), array( '%d' ) );
+		if ( function_exists( 'clean_post_cache' ) ) {
+			clean_post_cache( (int) $id );
+		}
+		return false !== $n;
+	}
 
 	/**
 	 * {@inheritdoc}
@@ -370,79 +343,6 @@ final class RWGC_Agent_WP_Post_Port implements RWGC_Agent_Post_Port {
 	/**
 	 * {@inheritdoc}
 	 */
-	public function live_snapshot() {
-		$out = array();
-		if ( ! function_exists( 'get_posts' ) ) {
-			return $out;
-		}
-		$posts = get_posts(
-			array(
-				'post_type'              => 'any',
-				'post_status'            => array( 'publish', 'future', 'private' ),
-				'posts_per_page'         => -1,
-				'orderby'                => 'ID',
-				'order'                  => 'ASC',
-				'no_found_rows'          => true,
-				'update_post_meta_cache' => true,
-				'update_post_term_cache' => false,
-			)
-		);
-		foreach ( (array) $posts as $p ) {
-			$row = $this->get( (int) $p->ID );
-			if ( null !== $row ) {
-				$out[ (int) $p->ID ] = array(
-					'status'  => $row['status'],
-					'title'   => $row['title'],
-					'content' => $row['content'],
-					'excerpt' => $row['excerpt'],
-					'meta'    => $row['meta'],
-				);
-			}
-		}
-		return $out;
-	}
-
-	/**
-	 * {@inheritdoc}
-	 */
-	public function restore_live( $id, array $row ) {
-		$id = (int) $id;
-		if ( ! get_post( $id ) ) {
-			return false;
-		}
-		$res = wp_update_post(
-			wp_slash(
-				array(
-					'ID'           => $id,
-					'post_status'  => (string) ( $row['status'] ?? 'publish' ),
-					'post_title'   => (string) ( $row['title'] ?? '' ),
-					'post_content' => (string) ( $row['content'] ?? '' ),
-					'post_excerpt' => (string) ( $row['excerpt'] ?? '' ),
-				)
-			),
-			true
-		);
-		if ( is_wp_error( $res ) ) {
-			return false;
-		}
-		$want = isset( $row['meta'] ) && is_array( $row['meta'] ) ? $row['meta'] : array();
-		$have = $this->get( $id );
-		$now  = is_array( $have ) ? $have['meta'] : array();
-		foreach ( $now as $k => $v ) {
-			if ( ! array_key_exists( $k, $want ) ) {
-				delete_post_meta( $id, (string) $k );
-			}
-		}
-		foreach ( $want as $k => $v ) {
-			update_post_meta( $id, (string) $k, wp_slash( $v ) );
-		}
-		$check = $this->get( $id );
-		return null !== $check && (string) $check['status'] === (string) ( $row['status'] ?? '' );
-	}
-
-	/**
-	 * {@inheritdoc}
-	 */
 	public function can_create( $type ) {
 		$obj = function_exists( 'get_post_type_object' ) ? get_post_type_object( (string) $type ) : null;
 		return $obj && isset( $obj->cap->create_posts ) && current_user_can( $obj->cap->create_posts );
@@ -459,7 +359,32 @@ final class RWGC_Agent_WP_Post_Port implements RWGC_Agent_Post_Port {
 /**
  * In-memory implementation (tests).
  */
-final class RWGC_Agent_Memory_Post_Port implements RWGC_Agent_Post_Port {
+final class RWGC_Agent_Memory_Post_Port implements RWGC_Agent_Post_Port, RWGC_Agent_Live_Port {
+
+	/**
+	 * {@inheritdoc}
+	 */
+	public function live_snapshot() {
+		$ids = array();
+		foreach ( $this->posts as $id => $p ) {
+			if ( in_array( $p['status'], array( 'publish', 'future', 'private' ), true ) && 'revision' !== $p['type'] ) {
+				$ids[ (int) $id ] = $p['status'] . '|' . md5( $p['title'] . '|' . $p['content'] . '|' . $p['excerpt'] . '|' . $p['modified'] );
+			}
+		}
+		ksort( $ids );
+		return array( 'sum' => md5( (string) json_encode( $ids ) ), 'ids' => $ids );
+	}
+
+	/**
+	 * {@inheritdoc}
+	 */
+	public function restore_status( $id, $status ) {
+		if ( ! isset( $this->posts[ $id ] ) ) {
+			return false;
+		}
+		$this->posts[ $id ]['status'] = (string) $status;
+		return true;
+	}
 
 	/** @var array<int, array<string, mixed>> */
 	public $posts = array();
@@ -530,50 +455,6 @@ final class RWGC_Agent_Memory_Post_Port implements RWGC_Agent_Post_Port {
 			return false;
 		}
 		$this->posts[ $id ]['status'] = 'draft';
-		return true;
-	}
-
-	/**
-	 * {@inheritdoc}
-	 */
-	public function live_snapshot() {
-		$out = array();
-		foreach ( $this->posts as $id => $p ) {
-			if ( in_array( (string) ( $p['status'] ?? '' ), array( 'publish', 'future', 'private' ), true ) ) {
-				$out[ (int) $id ] = array(
-					'status'  => (string) $p['status'],
-					'title'   => (string) ( $p['title'] ?? '' ),
-					'content' => (string) ( $p['content'] ?? '' ),
-					'excerpt' => (string) ( $p['excerpt'] ?? '' ),
-					'meta'    => isset( $p['meta'] ) && is_array( $p['meta'] ) ? $p['meta'] : array(),
-				);
-			}
-		}
-		return $out;
-	}
-
-	/**
-	 * {@inheritdoc}
-	 */
-	public function restore_live( $id, array $row ) {
-		$id = (int) $id;
-		if ( ! isset( $this->posts[ $id ] ) ) {
-			$this->posts[ $id ] = array(
-				'type'     => 'page',
-				'status'   => (string) ( $row['status'] ?? 'publish' ),
-				'title'    => (string) ( $row['title'] ?? '' ),
-				'content'  => (string) ( $row['content'] ?? '' ),
-				'excerpt'  => (string) ( $row['excerpt'] ?? '' ),
-				'modified' => '2026-12-25 12:00:00',
-				'meta'     => isset( $row['meta'] ) && is_array( $row['meta'] ) ? $row['meta'] : array(),
-			);
-			return true;
-		}
-		$this->posts[ $id ]['status']  = (string) ( $row['status'] ?? $this->posts[ $id ]['status'] );
-		$this->posts[ $id ]['title']   = (string) ( $row['title'] ?? $this->posts[ $id ]['title'] );
-		$this->posts[ $id ]['content'] = (string) ( $row['content'] ?? $this->posts[ $id ]['content'] );
-		$this->posts[ $id ]['excerpt'] = (string) ( $row['excerpt'] ?? $this->posts[ $id ]['excerpt'] );
-		$this->posts[ $id ]['meta']    = isset( $row['meta'] ) && is_array( $row['meta'] ) ? $row['meta'] : array();
 		return true;
 	}
 
