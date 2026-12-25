@@ -54,7 +54,18 @@ final class RWGC_Agent_Writes {
 	 * @return array<string, mixed>
 	 */
 	public static function guard_post_status( $data ) {
-		if ( self::$in_flight && is_array( $data ) && isset( $data['post_status'] ) && in_array( $data['post_status'], array( 'publish', 'future', 'private' ), true ) ) {
+		if ( ! self::$in_flight || ! is_array( $data ) ) {
+			return $data;
+		}
+		$id = isset( $data['ID'] ) ? (int) $data['ID'] : 0;
+		if ( $id > 0 ) {
+			$current = RWGC_Agent_Draft_Store::status( $id );
+			if ( in_array( $current, RWGC_Agent_Write_Guard::LIVE, true ) ) {
+				RWGC_Agent_Write_Guard::note( 'live_post_write' );
+				throw new RWGC_Agent_Publish_Prevented( 'A live item cannot be changed during an agent write.' );
+			}
+		}
+		if ( isset( $data['post_status'] ) && in_array( $data['post_status'], array( 'publish', 'future', 'private' ), true ) ) {
 			$data['post_status'] = 'draft';
 		}
 		return $data;
@@ -172,9 +183,10 @@ final class RWGC_Agent_Writes {
 
 			// 1. The capability describes the change. It must not write; if it
 			// does, the publish guard is already on and the post is checked below.
+			$live_before     = RWGC_Agent_Draft_Store::live_snapshot();
 			self::$touched   = array();
 			self::$in_flight = true;
-			RWGC_Agent_Write_Guard::begin( 'prepare' );
+			RWGC_Agent_Write_Guard::begin( 'prepare', $live_before );
 			try {
 				$spec = call_user_func( $cap['prepare'], $payload, $ctx );
 			} catch ( \Throwable $e ) {
@@ -185,16 +197,28 @@ final class RWGC_Agent_Writes {
 			}
 			$stray   = array_values( array_unique( array_merge( array_keys( self::$touched ), RWGC_Agent_Write_Guard::seen() ) ) );
 			$refused = RWGC_Agent_Write_Guard::blocked();
-			if ( array() !== $stray || array() !== $refused ) {
-				// Contract breach: prepare() wrote something. Revert anything
-				// live, record it and switch the group off.
+			$drift   = RWGC_Agent_Draft_Store::live_drift( $live_before );
+			$hooks   = RWGC_Agent_Write_Guard::hooks_changed() || ! RWGC_Agent_Write_Guard::query_guard_intact();
+			if ( $hooks ) {
+				RWGC_Agent_Write_Guard::note( 'prepare_hooks' );
+				$refused = RWGC_Agent_Write_Guard::blocked();
+			}
+			if ( array() !== $stray || array() !== $refused || array() !== $drift ) {
+				// Contract breach: prepare() wrote something. Restore live
+				// posts, record it and switch the group off.
+				if ( array() !== $drift ) {
+					RWGC_Agent_Draft_Store::restore_live( $live_before, $drift );
+				}
 				foreach ( $stray as $oid ) {
+					if ( isset( $live_before[ $oid ] ) ) {
+						continue;
+					}
 					if ( 'draft' !== RWGC_Agent_Draft_Store::status( $oid ) && '' !== RWGC_Agent_Draft_Store::status( $oid ) ) {
 						RWGC_Agent_Draft_Store::port()->force_draft( $oid );
 					}
 				}
 				self::trip_group( $cap['group'], $capability_id );
-				$store->finish( $audit_id, 'failed', array( 'reason' => 'prepare_wrote', 'object_id' => array() === $stray ? '' : (string) $stray[0] ) );
+				$store->finish( $audit_id, 'failed', array( 'reason' => 'prepare_wrote', 'object_id' => array() === $stray ? ( array() === $drift ? '' : (string) $drift[0] ) : (string) $stray[0] ) );
 				return self::error( 'invalid_spec', __( 'The change tried to write directly instead of describing a draft. It was stopped and agent changes of this kind were switched off.', 'reactwoo-geocore' ) );
 			}
 			if ( class_exists( 'WP_Error' ) && $spec instanceof WP_Error ) {
@@ -210,9 +234,10 @@ final class RWGC_Agent_Writes {
 			// 2. Core writes it, as a draft, before any live state can exist.
 			// The guard refuses any SQL or transition that would make a post
 			// live while this runs, including from other plugins' hooks.
+			$live_before     = RWGC_Agent_Draft_Store::live_snapshot();
 			self::$touched   = array();
 			self::$in_flight = true;
-			RWGC_Agent_Write_Guard::begin( 'apply' );
+			RWGC_Agent_Write_Guard::begin( 'apply', $live_before );
 			try {
 				$applied = RWGC_Agent_Draft_Store::apply( $cap, $spec, $target );
 			} catch ( \Throwable $e ) {
@@ -223,25 +248,49 @@ final class RWGC_Agent_Writes {
 			}
 			$involved = array_values( array_unique( array_filter( array_merge( array( (int) $applied['object_id'], $target ), array_keys( self::$touched ), RWGC_Agent_Write_Guard::seen() ) ) ) );
 			$first    = array() === $involved ? '' : (string) $involved[0];
+			$drift    = RWGC_Agent_Draft_Store::live_drift( $live_before );
+			if ( ! RWGC_Agent_Write_Guard::query_guard_intact() ) {
+				RWGC_Agent_Write_Guard::note( 'guard_removed' );
+			}
+			if ( RWGC_Agent_Write_Guard::shutdown_changed() ) {
+				RWGC_Agent_Write_Guard::note( 'shutdown_hook' );
+			}
 
-			// 3. Something tried to publish during the write. The guard stopped
-			// it before the state changed; switch the group off and fail.
-			if ( array() !== RWGC_Agent_Write_Guard::blocked() ) {
+			// 3. Something tried to publish or change a live item during the
+			// write. The guard stopped it before the state changed; switch the
+			// group off and fail.
+			if ( array() !== RWGC_Agent_Write_Guard::blocked() || array() !== $drift ) {
+				$reverted = true;
+				if ( array() !== $drift ) {
+					$reverted = RWGC_Agent_Draft_Store::restore_live( $live_before, $drift );
+				}
 				foreach ( $involved as $oid ) {
-					if ( '' !== RWGC_Agent_Draft_Store::status( $oid ) && 'draft' !== RWGC_Agent_Draft_Store::status( $oid ) ) {
+					if ( isset( $live_before[ $oid ] ) ) {
+						continue;
+					}
+					$status = RWGC_Agent_Draft_Store::status( $oid );
+					if ( in_array( $status, RWGC_Agent_Write_Guard::LIVE, true ) ) {
 						RWGC_Agent_Draft_Store::port()->force_draft( $oid );
+						$reverted = $reverted && 'draft' === RWGC_Agent_Draft_Store::status( $oid );
 					}
 				}
 				self::trip_group( $cap['group'], $capability_id );
-				$store->finish( $audit_id, 'failed', array( 'reason' => 'publish_prevented', 'object_id' => $first ) );
+				$reason = ( array() !== $drift && ! $reverted ) ? 'publish_revert_failed' : 'publish_prevented';
+				$store->finish( $audit_id, 'failed', array( 'reason' => $reason, 'object_id' => array() === $drift ? $first : (string) $drift[0] ) );
 				return self::error( 'publish_blocked', __( 'Something tried to make an item live during the change. It was stopped before anything went live, and agent changes of this kind were switched off.', 'reactwoo-geocore' ) );
 			}
 
-			// 4. Defence in depth: re-read what is stored (another plugin could
-			// have changed it during the write). Revert and switch the group off.
+			// 4. Defence in depth: a newly written object must still be a draft.
+			// Revisions (`inherit`) and other non-live statuses are left alone.
+			// Previously live posts are restored to their snapshot, never forced
+			// to draft.
 			$live = array();
 			foreach ( $involved as $oid ) {
-				if ( 'draft' !== RWGC_Agent_Draft_Store::status( $oid ) ) {
+				if ( isset( $live_before[ $oid ] ) ) {
+					continue;
+				}
+				$status = RWGC_Agent_Draft_Store::status( $oid );
+				if ( in_array( $status, RWGC_Agent_Write_Guard::LIVE, true ) ) {
 					$live[] = (int) $oid;
 				}
 			}

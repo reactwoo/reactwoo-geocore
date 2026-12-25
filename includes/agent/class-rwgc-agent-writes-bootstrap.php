@@ -48,6 +48,7 @@ final class RWGC_Agent_Writes_Bootstrap {
 		// publication listener running.
 		add_filter( 'query', array( 'RWGC_Agent_Write_Guard', 'filter_query' ), PHP_INT_MAX );
 		add_action( 'transition_post_status', array( 'RWGC_Agent_Write_Guard', 'on_transition' ), PHP_INT_MIN, 3 );
+		add_action( 'shutdown', array( 'RWGC_Agent_Write_Guard', 'release_hold' ), PHP_INT_MAX );
 		add_action( 'init', array( __CLASS__, 'schedule' ) );
 		/**
 		 * Satellites register agent write capabilities here.

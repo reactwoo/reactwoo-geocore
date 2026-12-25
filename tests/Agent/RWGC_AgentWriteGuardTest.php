@@ -118,4 +118,63 @@ class RWGC_AgentWriteGuardTest extends TestCase {
 		$this->assertNull( RWGC_Agent_Write_Guard::refusal( "UPDATE wp_2_postsx SET post_status='publish'", 'apply', 'wp_2_posts' ) );
 		$this->assertNotNull( RWGC_Agent_Write_Guard::refusal( "UPDATE mydb.wp_2_posts SET post_status='publish'", 'apply', 'wp_2_posts' ) );
 	}
+
+	public function test_r3_sql_parser_bypasses_are_refused(): void {
+		$apply = array(
+			"UPDATE wp_posts SET menu_order = menu_order--1, post_status = 'publish' WHERE ID = 269",
+			"UPDATE wp_posts SET menu_order = (SELECT 0 FROM DUAL WHERE 1), post_status = 'publish' WHERE ID = 272",
+			"UPDATE wp_posts, (SELECT 1 AS one FROM DUAL WHERE 1) d SET wp_posts.post_status = 'publish' WHERE wp_posts.ID = 275",
+			"UPDATE wp_posts SET menu_order = 0 /*!, post_status = 'publish' */ WHERE ID = 278",
+			"/*!UPDATE wp_posts SET post_status = 'publish' WHERE ID = 190 OR ID IN */ (SELECT 0)",
+			"/*M!UPDATE wp_posts SET post_status = 'publish' WHERE ID = 193 OR ID IN */ (SELECT 0)",
+			"/*!50000 UPDATE wp_posts SET post_status = 'publish' WHERE ID = 281 */",
+		);
+		foreach ( $apply as $sql ) {
+			$this->assertNotNull( $this->apply( $sql ), $sql );
+			$this->assertNotNull( $this->prepare( $sql ), 'prepare: ' . $sql );
+		}
+		$this->assertSame( 'executable_comment', $this->prepare( "/*!UPDATE wp_posts SET post_status = 'publish' WHERE ID = 190 OR ID IN */ (SELECT 0)" ) );
+		$this->assertSame( 'executable_comment', $this->apply( "UPDATE wp_posts SET menu_order = 0 /*!, post_status = 'publish' */ WHERE ID = 278" ) );
+		$parsed = RWGC_Agent_Write_Guard::skeleton( 'UPDATE wp_posts SET menu_order = menu_order--1, post_status = \'publish\' WHERE ID = 269' );
+		$this->assertNotNull( $parsed );
+		$this->assertStringContainsString( 'post_status', $parsed[0] );
+		$this->assertStringContainsString( '--1', $parsed[0] );
+	}
+
+	public function test_r3_live_post_sql_content_delete_and_meta_are_refused_during_apply(): void {
+		$live = array( 50 );
+		$this->assertSame( 'live_post_sql', RWGC_Agent_Write_Guard::refusal( "UPDATE wp_posts SET post_content = 'QA3 HACKED' WHERE ID = 50", 'apply', 'wp_posts', $live, 'wp_postmeta' ) );
+		$this->assertSame( 'posts_delete', RWGC_Agent_Write_Guard::refusal( 'DELETE FROM wp_posts WHERE ID = 50', 'apply', 'wp_posts', $live, 'wp_postmeta' ) );
+		$this->assertSame( 'live_meta_sql', RWGC_Agent_Write_Guard::refusal( "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (50, 'hack', '1')", 'apply', 'wp_posts', $live, 'wp_postmeta' ) );
+		$this->assertSame( 'live_meta_sql', RWGC_Agent_Write_Guard::refusal( "UPDATE wp_postmeta SET meta_value = 'x' WHERE post_id = 50", 'apply', 'wp_posts', $live, 'wp_postmeta' ) );
+		$this->assertSame( 'live_meta_sql', RWGC_Agent_Write_Guard::refusal( 'DELETE FROM wp_postmeta WHERE post_id = 50', 'apply', 'wp_posts', $live, 'wp_postmeta' ) );
+		$this->assertNull( RWGC_Agent_Write_Guard::refusal( "UPDATE wp_posts SET post_title = 'Rule', post_status = 'draft' WHERE ID = 7", 'apply', 'wp_posts', $live, 'wp_postmeta' ) );
+		$this->assertNull( RWGC_Agent_Write_Guard::refusal( "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (7, 'rwgc_rule_json', 'x')", 'apply', 'wp_posts', $live, 'wp_postmeta' ) );
+	}
+
+	public function test_r3_hold_phase_still_refuses_publication_sql(): void {
+		RWGC_Agent_Write_Guard::set_posts_table( 'wp_posts' );
+		RWGC_Agent_Write_Guard::begin( 'apply', array( 50 ) );
+		RWGC_Agent_Write_Guard::arm_hold();
+		$this->assertSame( 'hold', RWGC_Agent_Write_Guard::phase() );
+		$this->assertSame( '', RWGC_Agent_Write_Guard::filter_query( "UPDATE wp_posts SET post_status = 'publish' WHERE ID = 7" ) );
+		RWGC_Agent_Write_Guard::release_hold();
+		$sql = "UPDATE wp_posts SET post_status = 'publish' WHERE ID = 7";
+		$this->assertSame( $sql, RWGC_Agent_Write_Guard::filter_query( $sql ) );
+		RWGC_Agent_Write_Guard::reset();
+		RWGC_Agent_Write_Guard::set_posts_table( null );
+	}
+
+	public function test_live_post_transition_away_from_publish_throws(): void {
+		RWGC_Agent_Write_Guard::begin( 'apply', array( 50 ) );
+		$thrown = false;
+		try {
+			RWGC_Agent_Write_Guard::on_transition( 'draft', 'publish', (object) array( 'ID' => 50 ) );
+		} catch ( RWGC_Agent_Publish_Prevented $e ) {
+			$thrown = true;
+		}
+		$this->assertTrue( $thrown );
+		$this->assertSame( array( 'live_transition' ), RWGC_Agent_Write_Guard::blocked() );
+		RWGC_Agent_Write_Guard::reset();
+	}
 }

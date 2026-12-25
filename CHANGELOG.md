@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- Agent writes refuse MySQL/MariaDB publication SQL that the previous parser missed (`--1` arithmetic, `WHERE` inside a SET subquery, derived tables, and `/*! … */` / `/*M! … */` executable comments). `prepare()` may not register deferred hooks. Live posts cannot be changed, deleted or given meta through SQL during apply. Defence in depth restores a live post's earlier status and leaves revisions as `inherit`.
+
 ### Added
 - **Agent write foundation (RG-102), off by default.** Satellites register agent write capabilities with Core, and Core publishes them as WordPress Abilities through one policy:
   - global and per-group switches (default off) and dedicated capabilities (granted to no role);
