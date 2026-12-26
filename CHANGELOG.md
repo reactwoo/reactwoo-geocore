@@ -5,10 +5,10 @@ All notable changes to **reactwoo-geocore** are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.9.38] - 2026-12-26
 
 ### Fixed
-- **Admin screens no longer scroll sideways on wide screens.** The ReactWoo admin shell had a -20px right margin with nothing to absorb it, so every shell page was 20px wider than the window from 783px up (Grok, P22-5).
+- **Admin screens no longer scroll sideways on wide screens.** The ReactWoo admin shell had a -20px right margin with nothing to absorb it, so every shell page was 20px wider than the window from 783px up (Grok, P22-5; PR #147.)
 
 ## [1.9.37] - 2026-12-24
 
