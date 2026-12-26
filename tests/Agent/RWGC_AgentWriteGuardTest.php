@@ -36,7 +36,7 @@ class RWGC_AgentWriteGuardTest extends TestCase {
 				if ( 'post_rows' === $what ) {
 					return array_intersect_key( array( 7 => array( 'type' => 'page', 'parent' => 0 ), 8 => array( 'type' => 'revision', 'parent' => 7 ) ), array_flip( $ids ) );
 				}
-				return array_intersect_key( array( 9 => 7, 62 => 60, 10 => 7 ), array_flip( $ids ) ); // revision => parent.
+				return array_intersect_key( array( 9 => 7, 62 => 60, 10 => 7, 11 => 9 ), array_flip( $ids ) ); // revision => parent (11 is a revision of revision 9).
 			},
 		);
 	}
@@ -86,6 +86,13 @@ class RWGC_AgentWriteGuardTest extends TestCase {
 			'DELETE FROM `wp_posts` WHERE `ID` = 9',
 		) as $sql ) {
 			$this->assertNull( $this->apply( $sql ), $sql );
+		}
+		// R6-4: a pruned revision (11) whose parent is a revision (9) of the draft.
+		foreach ( array(
+			"UPDATE `wp_posts` SET `post_parent` = 9 WHERE `post_parent` = 11 AND `post_type` = 'revision'",
+			'DELETE FROM `wp_posts` WHERE `ID` = 11',
+		) as $sql ) {
+			$this->assertNull( $this->apply( $sql ), "R6-4: {$sql}" );
 		}
 		foreach ( array(
 			"UPDATE `wp_posts` SET `post_parent` = 60 WHERE `post_parent` = 62 AND `post_type` = 'attachment'", // Someone else's revision.

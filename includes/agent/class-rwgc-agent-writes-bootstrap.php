@@ -27,6 +27,7 @@ final class RWGC_Agent_Writes_Bootstrap {
 		require_once $dir . 'class-rwgc-agent-declarative.php';
 		require_once $dir . 'class-rwgc-agent-draft-store.php';
 		require_once $dir . 'class-rwgc-agent-write-guard.php';
+		require_once $dir . 'class-rwgc-agent-request-check.php';
 		require_once $dir . 'class-rwgc-agent-entitlement-snapshot.php';
 		require_once $dir . 'class-rwgc-agent-audit.php';
 		require_once $dir . 'class-rwgc-agent-write-policy.php';
@@ -56,6 +57,8 @@ final class RWGC_Agent_Writes_Bootstrap {
 		add_filter( 'pre_schedule_event', array( 'RWGC_Agent_Write_Guard', 'block_cron' ), PHP_INT_MAX, 2 );
 		add_filter( 'pre_reschedule_event', array( 'RWGC_Agent_Write_Guard', 'block_cron' ), PHP_INT_MAX, 2 );
 		add_action( 'init', array( __CLASS__, 'schedule' ) );
+		// R6-1/R6-2/R6-3: verify the previous agent request early in the next one.
+		add_action( 'init', array( 'RWGC_Agent_Request_Check', 'verify_if_pending' ), -100 );
 		/**
 		 * Satellites register agent write capabilities here.
 		 *

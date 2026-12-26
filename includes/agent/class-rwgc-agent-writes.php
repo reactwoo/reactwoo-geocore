@@ -270,10 +270,11 @@ final class RWGC_Agent_Writes {
 				$store->note_object( $audit_id, $first ); // R3-6: findable even if close-out fails.
 			}
 			$changed = self::live_changes( $live_before );
-			// R4-1: callbacks other plugins added during the write (shutdown,
-			// rest_post_dispatch, rest_pre_serve_request, ...) are removed so no
-			// deferred work they queued runs; removing one (e.g. the guard) is a breach.
-			foreach ( RWGC_Agent_Write_Guard::hooks_restore( $apply_hooks ) as $hc ) {
+			// R4-1 / R6-5: callbacks other plugins add during the write are kept
+			// (their later post writes are refused by the hold, and the final and
+			// post-request checks catch the rest); removing one, e.g. the guard,
+			// is a breach and is undone.
+			foreach ( RWGC_Agent_Write_Guard::hooks_restore( $apply_hooks, false ) as $hc ) {
 				if ( 0 === strpos( $hc, 'removed:' ) ) {
 					RWGC_Agent_Write_Guard::record_now( 'apply_' . $hc );
 				}
@@ -355,6 +356,18 @@ final class RWGC_Agent_Writes {
 					self::$settled = $port->live_snapshot();
 				}
 				self::queue_final_check();
+				// R6-1/R6-3: leave a record for the next request to verify.
+				RWGC_Agent_Request_Check::put(
+					array(
+						'request'       => self::request_id(),
+						'at'            => time(),
+						'sum'           => is_array( self::$settled ) ? self::$settled['sum'] : '',
+						'ids'           => is_array( self::$settled ) ? self::$settled['ids'] : array(),
+						'writes'        => self::held_write_refs(),
+						'state'         => 'pending',
+						'refusals_seen' => RWGC_Agent_Request_Check::refusals(),
+					)
+				);
 			}
 		}
 	}
@@ -394,6 +407,7 @@ final class RWGC_Agent_Writes {
 		$blocked = RWGC_Agent_Write_Guard::hold_blocked();
 		$changed = self::live_changes( self::$settled );
 		if ( array() === $blocked && null === $changed ) {
+			RWGC_Agent_Request_Check::update( array( 'state' => 'final_ok', 'refusals_seen' => RWGC_Agent_Request_Check::refusals() ) );
 			return array( 'blocked' => array(), 'changed' => false );
 		}
 		self::revert_live( $changed, array(), self::$settled );
@@ -408,7 +422,62 @@ final class RWGC_Agent_Writes {
 			}
 		}
 		RWGC_Agent_Write_Guard::clear_hold_blocked();
+		RWGC_Agent_Request_Check::update(
+			array(
+				'state'         => 'final_breach',
+				'sum'           => is_array( self::$settled ) ? self::$settled['sum'] : '',
+				'ids'           => is_array( self::$settled ) ? self::$settled['ids'] : array(),
+				'refusals_seen' => RWGC_Agent_Request_Check::refusals(),
+			)
+		);
 		return array( 'blocked' => $blocked, 'changed' => null !== $changed );
+	}
+
+	/**
+	 * This request's id (for merging records of several writes).
+	 *
+	 * @return string
+	 */
+	private static function request_id() {
+		static $id = null;
+		if ( null === $id ) {
+			$id = uniqid( 'rq', true );
+		}
+		return $id;
+	}
+
+	/**
+	 * Writes of this request as plain data.
+	 *
+	 * @return list<array{audit_id:int, group:string, capability:string}>
+	 */
+	private static function held_write_refs() {
+		$out = array();
+		foreach ( self::$held_writes as $w ) {
+			$out[] = array( 'audit_id' => (int) $w['audit_id'], 'group' => (string) $w['group'], 'capability' => (string) $w['capability'] );
+		}
+		return $out;
+	}
+
+	/**
+	 * R6: a later request found that something escaped this write: switch the
+	 * groups off and mark the writes failed.
+	 *
+	 * @param list<array{audit_id:int, group:string, capability:string}> $writes Writes.
+	 * @param string                                                     $reason Reason.
+	 * @param RWGC_Agent_Audit_Store|null                                $store  Store (default: Core's).
+	 * @return void
+	 */
+	public static function breach_after_request( array $writes, $reason, $store = null ) {
+		if ( null === $store && class_exists( 'RWGC_Agent_Audit', false ) && function_exists( 'get_option' ) ) {
+			$store = RWGC_Agent_Audit::store();
+		}
+		foreach ( $writes as $w ) {
+			self::trip_group( (string) $w['group'], (string) $w['capability'] );
+			if ( is_object( $store ) && method_exists( $store, 'note_breach' ) ) {
+				$store->note_breach( (int) $w['audit_id'], (string) $reason );
+			}
+		}
 	}
 
 	/**

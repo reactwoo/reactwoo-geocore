@@ -313,6 +313,9 @@ final class RWGC_Agent_Write_Guard {
 		self::$blocked[] = $why;
 		if ( 'hold' === self::$phase ) {
 			self::$hold_blocked[] = $why;
+			if ( class_exists( 'RWGC_Agent_Request_Check', false ) ) {
+				RWGC_Agent_Request_Check::bump_refusals(); // R6-2: survives into destructors.
+			}
 		}
 		return '';
 	}
@@ -338,6 +341,9 @@ final class RWGC_Agent_Write_Guard {
 			self::$blocked[] = 'transition_' . (string) $new;
 			if ( 'hold' === self::$phase ) {
 				self::$hold_blocked[] = 'transition_' . (string) $new;
+				if ( class_exists( 'RWGC_Agent_Request_Check', false ) ) {
+					RWGC_Agent_Request_Check::bump_refusals();
+				}
 			}
 			throw new RWGC_Agent_Publish_Prevented( 'Publication is not allowed during an agent write.' );
 		}
@@ -485,11 +491,14 @@ final class RWGC_Agent_Write_Guard {
 				$to   = self::int_value( $m[1], $lits );
 				$from = self::int_value( $m[2], $lits );
 				$type = strtolower( (string) ( $lits[ (int) substr( $m[3], 1 ) ] ?? '' ) );
-				if ( null === $to || null === $from || ! in_array( $type, array( 'attachment', 'revision' ), true ) || ! in_array( $to, $allowed, true ) ) {
+				if ( null === $to || null === $from || ! in_array( $type, array( 'attachment', 'revision' ), true ) ) {
 					return 'posts_reparent_other';
 				}
 				$parents = is_callable( $lookup ) ? (array) call_user_func( $lookup, 'revision_parents', array( $from ) ) : array();
-				return isset( $parents[ $from ] ) && (int) $parents[ $from ] === $to ? null : 'posts_reparent_other';
+				// The new parent is the draft, or (R6-4) one of its revisions when a
+				// pruned revision itself had child revisions.
+				$to_ok = in_array( $to, $allowed, true ) || self::owned_revision( $to, $allowed, $lookup );
+				return $to_ok && isset( $parents[ $from ] ) && (int) $parents[ $from ] === $to ? null : 'posts_reparent_other';
 			}
 			// UPDATE posts SET col = literal, ... WHERE ID = n  (what $wpdb->update builds).
 			if ( ! preg_match( '/^update ' . $tq . ' set (.+) where id = (\S+)$/', $sk, $m ) ) {
@@ -527,8 +536,7 @@ final class RWGC_Agent_Write_Guard {
 			if ( ! preg_match( '/^delete from ' . $tq . ' where id = (\S+)$/', $sk, $m ) || null === ( $id = self::int_value( $m[1], $lits ) ) ) {
 				return 'posts_delete_shape';
 			}
-			$parents = is_callable( $lookup ) ? (array) call_user_func( $lookup, 'revision_parents', array( $id ) ) : array();
-			return isset( $parents[ $id ] ) && in_array( (int) $parents[ $id ], $allowed, true ) ? null : 'posts_delete_other';
+			return self::owned_revision( $id, $allowed, $lookup ) ? null : 'posts_delete_other';
 		}
 		if ( 'replace' === $verb ) {
 			return 'posts_replace';
@@ -603,14 +611,40 @@ final class RWGC_Agent_Write_Guard {
 		if ( array() === $others ) {
 			return null;
 		}
-		// Meta of one of the draft's revisions (deleted when pruning, R5-1).
-		$parents = is_callable( $lookup ) ? (array) call_user_func( $lookup, 'revision_parents', $others ) : array();
+		// Meta of one of the draft's revisions (deleted when pruning, R5-1/R6-4).
 		foreach ( $others as $id ) {
-			if ( ! isset( $parents[ $id ] ) || ! in_array( (int) $parents[ $id ], $allowed, true ) ) {
+			if ( ! self::owned_revision( $id, $allowed, $lookup ) ) {
 				return 'meta_other';
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * Whether a post is a revision whose chain of revision parents (at most
+	 * five levels) leads to an allowed post.
+	 *
+	 * @param int           $id      Post.
+	 * @param list<int>     $allowed Allowed ids.
+	 * @param callable|null $lookup  Lookup.
+	 * @return bool
+	 */
+	private static function owned_revision( $id, array $allowed, $lookup ) {
+		if ( ! is_callable( $lookup ) ) {
+			return false;
+		}
+		$id = (int) $id;
+		for ( $i = 0; $i < 5; $i++ ) {
+			$parents = (array) call_user_func( $lookup, 'revision_parents', array( $id ) );
+			if ( ! isset( $parents[ $id ] ) ) {
+				return false;
+			}
+			$id = (int) $parents[ $id ];
+			if ( in_array( $id, $allowed, true ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -895,13 +929,16 @@ final class RWGC_Agent_Write_Guard {
 	 * @param array<string, array<string, array<string, mixed>>> $before Snapshot.
 	 * @return list<string>
 	 */
-	public static function hooks_restore( array $before ) {
+	public static function hooks_restore( array $before, $remove_added = true ) {
 		$after   = self::hooks_snapshot();
 		$changes = array();
 		foreach ( $after as $hook => $cbs ) {
 			foreach ( $cbs as $k => $cb ) {
 				if ( ! isset( $before[ $hook ][ $k ] ) ) {
 					$changes[] = 'added:' . $hook;
+					if ( ! $remove_added ) {
+						continue;
+					}
 					if ( null !== self::$hook_ops ) {
 						call_user_func( self::$hook_ops['remove'], $hook, $cb['function'], $cb['priority'] );
 					} elseif ( function_exists( 'remove_filter' ) ) {

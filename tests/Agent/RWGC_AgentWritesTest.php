@@ -218,6 +218,7 @@ class RWGC_AgentWritesTest extends TestCase {
 		$this->posts->editable  = array( 7, 50, 60, 999 );
 		RWGC_Agent_Draft_Store::set_port( $this->posts );
 		RWGC_Agent_Writes::reset_hold_state();
+		RWGC_Agent_Request_Check::clear();
 		RWGC_Agent_Write_Guard::set_env(
 			'wp_posts',
 			'wp_postmeta',
@@ -636,27 +637,39 @@ class RWGC_AgentWritesTest extends TestCase {
 
 	// --- R4-1 (Grok 5ac): nothing deferred escapes ----------------------------
 
-	public function test_r4_1_callbacks_added_during_apply_are_removed(): void {
-		$GLOBALS['wp_filter'] = array();
+	public function test_r6_5_hooks_added_during_apply_are_kept_and_removals_are_a_breach(): void {
+		$GLOBALS['wp_filter'] = array( 'query' => (object) array( 'callbacks' => array( PHP_INT_MAX => array( 'guard' => array( 'function' => 'strlen', 'accepted_args' => 1 ) ) ) ) );
 		$removed              = array();
+		$added                = array();
 		RWGC_Agent_Write_Guard::set_hook_ops(
-			static function () {},
+			static function ( $hook ) use ( &$added ) {
+				$added[] = $hook;
+			},
 			static function ( $hook ) use ( &$removed ) {
 				$removed[] = $hook;
-				unset( $GLOBALS['wp_filter'][ $hook ] );
 			}
 		);
 		$port = new RWGC_Test_Hostile_Listener_Port(
 			$this->posts,
 			static function () {
-				foreach ( array( 'shutdown', 'rest_post_dispatch', 'rest_pre_serve_request' ) as $h ) {
-					$GLOBALS['wp_filter'][ $h ] = (object) array( 'callbacks' => array( 10 => array( 'q' => array( 'function' => 'strrev', 'accepted_args' => 1 ) ) ) );
-				}
+				$GLOBALS['wp_filter']['shutdown'] = (object) array( 'callbacks' => array( 10 => array( 'seo_save' => array( 'function' => 'strrev', 'accepted_args' => 1 ) ) ) );
 			}
 		);
 		RWGC_Agent_Draft_Store::set_port( $port );
 		$this->assertSame( '', $this->reason( $this->write( array() ) ) );
-		$this->assertSame( array( 'shutdown', 'rest_post_dispatch', 'rest_pre_serve_request' ), $removed );
+		$this->assertSame( array(), $removed, 'another plugin\'s deferred save is kept (R6-5)' );
+
+		$this->setUp();
+		$GLOBALS['wp_filter'] = array( 'query' => (object) array( 'callbacks' => array( PHP_INT_MAX => array( 'guard' => array( 'function' => 'strlen', 'accepted_args' => 1 ) ) ) ) );
+		$port                 = new RWGC_Test_Hostile_Listener_Port(
+			$this->posts,
+			static function () {
+				unset( $GLOBALS['wp_filter']['query'] ); // remove_filter( 'query', guard ).
+			}
+		);
+		RWGC_Agent_Draft_Store::set_port( $port );
+		$this->assertSame( 'publish_blocked', $this->reason( $this->write( array() ) ), 'removing the guard is a breach' );
+		$this->assertSame( array( 'query' ), $added, 'and the guard is put back' );
 		RWGC_Agent_Write_Guard::set_hook_ops( null, null );
 		unset( $GLOBALS['wp_filter'] );
 	}
@@ -710,6 +723,80 @@ class RWGC_AgentWritesTest extends TestCase {
 		$this->assertFalse( $GLOBALS['rwgc_cron_result'] );
 		$this->assertSame( array( 'qa5_cron_live' ), RWGC_Agent_Write_Guard::cron_skipped() );
 		unset( $GLOBALS['rwgc_cron_result'] );
+	}
+
+	// --- R6 (Grok 5ah): after the last in-process check ----------------------
+
+	public function test_r6_1_next_request_reverts_an_own_connection_publish_after_the_final_check(): void {
+		$r = $this->write( array() );
+		$this->assertSame( '', $this->reason( $r ) );
+		$this->assertSame( array( 'blocked' => array(), 'changed' => false ), RWGC_Agent_Writes::final_check( false ) );
+		$this->assertSame( 'final_ok', RWGC_Agent_Request_Check::get()['state'] );
+		// A destructor with its own connection, after the final check.
+		$this->posts->posts[60]['status'] = 'publish';
+		$this->posts->posts[50]['content'] = 'changed';
+		$res = RWGC_Agent_Request_Check::verify( $this->store, time() + 10 );
+		$this->assertSame( array( 'post_request_changed' ), $res['reasons'] );
+		$this->assertSame( 'draft', $this->posts->posts[60]['status'], 'newly live post put back' );
+		$this->assertSame( array( 'failed', 'post_request_changed' ), array( $this->store->rows[0]['outcome'], $this->store->rows[0]['reason'] ) );
+		$this->assertTrue( in_array( 'targeting', RWGC_Agent_Writes::tripped(), true ) );
+		$this->assertNull( RWGC_Agent_Request_Check::get(), 'checked once' );
+	}
+
+	public function test_r6_1_a_later_wordpress_edit_is_not_blamed_on_the_agent(): void {
+		$this->write( array() );
+		RWGC_Agent_Writes::final_check( false );
+		$this->posts->posts[60]['status']   = 'publish';
+		$this->posts->posts[60]['modified'] = gmdate( 'Y-m-d H:i:s', time() + 60 ); // wp_update_post later on.
+		$res = RWGC_Agent_Request_Check::verify( $this->store, time() + 10 );
+		$this->assertSame( 'clean', $res['state'] );
+		$this->assertSame( 'publish', $this->posts->posts[60]['status'] );
+		$this->assertSame( 'applied', $this->store->rows[0]['outcome'] );
+		$this->assertSame( array(), RWGC_Agent_Writes::tripped() );
+	}
+
+	public function test_r6_2_a_refusal_in_a_destructor_is_recorded_by_the_next_request(): void {
+		$this->write( array() );
+		RWGC_Agent_Writes::final_check( false );
+		// __destruct(): wp_publish_post() through $wpdb, after the final check.
+		$this->assertSame( '', RWGC_Agent_Write_Guard::filter_query( "UPDATE `wp_posts` SET `post_status` = 'publish' WHERE `ID` = 60" ) );
+		$res = RWGC_Agent_Request_Check::verify( $this->store, time() + 10 );
+		$this->assertSame( array( 'post_request_blocked' ), $res['reasons'] );
+		$this->assertSame( 'post_request_blocked', $this->store->rows[0]['reason'] );
+		$this->assertSame( 'draft', $this->posts->posts[60]['status'] );
+	}
+
+	public function test_r6_3_a_final_check_that_never_ran_fails_the_write(): void {
+		$this->write( array() );
+		// A shutdown callback threw; the final check never ran.
+		$this->assertSame( 'deferred', RWGC_Agent_Request_Check::verify( $this->store, time() + 10 )['state'], 'may still be running' );
+		$res = RWGC_Agent_Request_Check::verify( $this->store, time() + 61 );
+		$this->assertSame( array( 'final_check_incomplete' ), $res['reasons'] );
+		$this->assertSame( array( 'failed', 'final_check_incomplete' ), array( $this->store->rows[0]['outcome'], $this->store->rows[0]['reason'] ) );
+	}
+
+	public function test_r6_a_record_is_left_alone_while_its_request_may_still_be_running(): void {
+		$this->write( array() );
+		RWGC_Agent_Writes::final_check( false );
+		$this->assertSame( 'deferred', RWGC_Agent_Request_Check::verify( $this->store, time() + 1 )['state'], 'destructors may still be running' );
+		$this->assertNotNull( RWGC_Agent_Request_Check::get() );
+	}
+
+	public function test_r6_clean_requests_leave_nothing_behind(): void {
+		$this->assertSame( array( 'state' => 'none', 'reasons' => array(), 'reverted' => array() ), RWGC_Agent_Request_Check::verify( $this->store, time() + 10 ) );
+		$this->write( array() );
+		RWGC_Agent_Writes::final_check( false );
+		$this->assertSame( 'clean', RWGC_Agent_Request_Check::verify( $this->store, time() + 10 )['state'] );
+		$this->assertSame( 'applied', $this->store->rows[0]['outcome'] );
+		$this->assertNull( RWGC_Agent_Request_Check::get() );
+	}
+
+	public function test_r6_two_writes_in_one_request_are_both_failed(): void {
+		$this->write( array( 'title' => 'One' ) );
+		$this->write( array( 'title' => 'Two' ) );
+		$this->assertCount( 2, RWGC_Agent_Request_Check::get()['writes'] );
+		RWGC_Agent_Request_Check::verify( $this->store, time() + 61 );
+		$this->assertSame( array( 'failed', 'failed' ), array( $this->store->rows[0]['outcome'], $this->store->rows[1]['outcome'] ) );
 	}
 
 	public function test_r4_1_cores_own_repair_runs_during_the_hold(): void {

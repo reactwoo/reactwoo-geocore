@@ -229,6 +229,28 @@ What remains in-process is WordPress itself and other plugins' save hooks during
   - it switches the group off;
   - it marks the audit row `failed` (`deferred_blocked` or `deferred_changed`) through `note_breach()`.
 
+**R6: after the last in-process check (Grok 5ah).** PHP runs destructors after the last shutdown function, and code with its own database connection bypasses `$wpdb`, so no check inside the agent's request can see or stop it (R6-1). A crashed shutdown callback can also skip the final check (R6-3), and destructor refusals happen after it (R6-2). `RWGC_Agent_Request_Check` covers these from the **next** request on the site, still 100% local (Decision 433):
+
+- **The record.** At the end of the agent request, Core stores:
+  - the time;
+  - the live-set fingerprint the write settled on;
+  - the request's writes (audit ids, groups);
+  - `state: pending`;
+  - the hold-refusal count.
+
+  It goes in a non-autoloaded option, with an autoloaded flag so other requests pay nothing. The final check sets `final_ok` or `final_breach`.
+- **Hold refusals** (R6-2) are counted with one atomic `INSERT … ON DUPLICATE KEY UPDATE`, so a refusal in a destructor is counted while `$wpdb` is alive.
+- **The next request** (`init` at -100, never inside an agent write) checks the record when it is at least 5 s old, or 60 s if still `pending`, so the agent's own request can finish:
+  - still `pending` → `final_check_incomplete` (R6-3);
+  - more refusals than the final check saw → `post_request_blocked` (R6-2);
+  - a different live set, for posts whose `post_modified_gmt` is no later than the agent request plus 5 s → `post_request_changed` (R6-1). Newly live posts go back to draft and lost ones get their status back. A later legitimate WordPress edit has a newer modified time and isn't blamed.
+- **On any of these:** the groups are switched off, the audit rows are marked `failed` with the reason, and the record is removed.
+- **Remaining limit:** code with its own connection that also forges a later `post_modified_gmt`, or changes only live meta, isn't attributed. That is for the optional, independent Cloud audit.
+
+**R6-4.** Revision pruning follows a chain of revision parents (up to five levels) back to the draft. That covers a pruned revision that is itself a child of a revision: re-parenting to that revision, its row and its meta.
+
+**R6-5.** Hooks other plugins add during the draft write are now **kept**, so their deferred saves run. Their post writes are still refused by the hold, which is a documented side effect; options and other tables work. Removing a hook (for example the guard) is still a breach and is undone.
+
 **R5-1 (revision limits).** `wp_delete_post()` of one of the draft's own revisions is allowed:
 - the two re-parent statements, `UPDATE posts SET post_parent = <draft> WHERE post_parent = <revision> AND post_type = 'attachment'|'revision'`, but only when the revision's parent is the draft;
 - the revision's meta (`DELETE … WHERE meta_id = n`, owner looked up);
