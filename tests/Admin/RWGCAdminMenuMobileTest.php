@@ -149,9 +149,13 @@ class RWGCAdminMenuMobileTest extends TestCase {
 		$this->assertStringContainsString( '.rwgc-app-shell__module-nav', $css );
 		$this->assertStringContainsString( 'box-sizing: border-box', $css );
 		$this->assertStringContainsString( '.rwgc-app-shell', $css );
-		$this->assertStringContainsString( 'margin-right: 0', $css );
+		// P22-5 (#147): the shell has no negative right margin at any width, so
+		// it never overflows the window (it used to be margin: 0 -20px 0 0,
+		// with a 782px override back to margin-right: 0).
+		$this->assertMatchesRegularExpression( '/\.rwgc-app-shell\s*\{[^}]*\bmargin:\s*0;/s', $css );
+		$this->assertDoesNotMatchRegularExpression( '/margin(-right)?:[^;]*-20px/', $css );
 		$this->assertMatchesRegularExpression( '/@media screen and \(max-width: 600px\)/', $css );
 		$this->assertMatchesRegularExpression( '/@media \(max-width: 960px\)/', $css );
-		$this->assertMatchesRegularExpression( '/@media screen and \(max-width: 782px\)/', $css );
+		$this->assertMatchesRegularExpression( '/@media \(max-width: 782px\)/', $css ); // The phone offsets; the old "screen and" block only held the removed margin override.
 	}
 }
