@@ -70,9 +70,20 @@ final class RWGC_Agent_Request_Check {
 	 */
 	public static function put( array $rec ) {
 		$old = self::get();
-		// The runner passes every write of this request; keep the earliest time.
 		if ( is_array( $old ) && (string) ( $old['request'] ?? '' ) === (string) ( $rec['request'] ?? '-' ) ) {
+			// The runner passes every write of this request; keep the earliest time.
 			$rec['at'] = min( (int) $old['at'], (int) $rec['at'] );
+			if ( isset( $old['carried'] ) ) {
+				$rec['carried'] = $old['carried'];
+			}
+		} elseif ( is_array( $old ) ) {
+			// R7-1 / R7-5: a record from another agent request is still unverified
+			// (the next request's check was deferred, or no request came). Never
+			// replace it: carry its baseline, writes, pending state and refusal
+			// count forward, so its destructors are still judged against the live
+			// set from before them. Agent writes only change drafts, so the old
+			// baseline stays valid for this request too.
+			$rec['carried'] = self::carry( $old );
 		}
 		if ( function_exists( 'update_option' ) ) {
 			update_option( self::OPTION, $rec, false );
@@ -80,6 +91,34 @@ final class RWGC_Agent_Request_Check {
 			return;
 		}
 		self::$mem[ self::OPTION ] = $rec;
+	}
+
+	/**
+	 * Everything an unverified record must keep when another request's
+	 * record takes its place (R7-1 / R7-5).
+	 *
+	 * @param array<string, mixed> $old Unverified record.
+	 * @return array<string, mixed>
+	 */
+	private static function carry( array $old ) {
+		$prev    = isset( $old['carried'] ) && is_array( $old['carried'] ) ? $old['carried'] : null;
+		$pending = null === $prev ? array() : (array) ( $prev['pending'] ?? array() );
+		if ( 'pending' === ( $old['state'] ?? '' ) ) {
+			$pending[ (string) ( $old['request'] ?? '' ) ] = (int) ( $old['at'] ?? 0 );
+		}
+		$seen = (int) ( $old['refusals_seen'] ?? 0 );
+
+		return array(
+			// The baseline: the oldest unverified request's view of the live set.
+			'sum'           => null === $prev ? (string) ( $old['sum'] ?? '' ) : (string) ( $prev['sum'] ?? '' ),
+			'ids'           => null === $prev ? (array) ( $old['ids'] ?? array() ) : (array) ( $prev['ids'] ?? array() ),
+			'has_baseline'  => null === $prev ? isset( $old['sum'], $old['ids'] ) : ! empty( $prev['has_baseline'] ),
+			'at'            => null === $prev ? (int) ( $old['at'] ?? 0 ) : min( (int) $prev['at'], (int) ( $old['at'] ?? 0 ) ),
+			'windows'       => array_values( array_merge( null === $prev ? array() : (array) ( $prev['windows'] ?? array() ), array( (int) ( $old['at'] ?? 0 ) ) ) ),
+			'writes'        => array_values( array_merge( null === $prev ? array() : (array) ( $prev['writes'] ?? array() ), (array) ( $old['writes'] ?? array() ) ) ),
+			'pending'       => $pending,
+			'refusals_seen' => null === $prev ? $seen : min( $seen, (int) ( $prev['refusals_seen'] ?? $seen ) ),
+		);
 	}
 
 	/**
@@ -91,17 +130,27 @@ final class RWGC_Agent_Request_Check {
 	}
 
 	/**
-	 * Update fields of the record.
+	 * Update fields of the record. With a request id, only that request's own
+	 * record is changed; a carried request whose final check now finished only
+	 * drops out of the pending list (its baseline and refusal count stay).
 	 *
-	 * @param array<string, mixed> $fields Fields.
+	 * @param array<string, mixed> $fields  Fields.
+	 * @param string|null          $request Request id.
 	 * @return void
 	 */
-	public static function update( array $fields ) {
+	public static function update( array $fields, $request = null ) {
 		$r = self::get();
 		if ( null === $r ) {
 			return;
 		}
-		$r = array_merge( $r, $fields );
+		if ( null !== $request && (string) ( $r['request'] ?? '' ) !== (string) $request ) {
+			if ( ! isset( $r['carried']['pending'][ (string) $request ] ) || ! in_array( $fields['state'] ?? '', array( 'final_ok', 'final_breach' ), true ) ) {
+				return;
+			}
+			unset( $r['carried']['pending'][ (string) $request ] );
+		} else {
+			$r = array_merge( $r, $fields );
+		}
 		if ( function_exists( 'update_option' ) ) {
 			update_option( self::OPTION, $r, false );
 			return;
@@ -188,32 +237,61 @@ final class RWGC_Agent_Request_Check {
 		if ( null === $rec ) {
 			return array( 'state' => 'none', 'reasons' => array(), 'reverted' => array() );
 		}
-		$now = null === $now ? time() : (int) $now;
-		$age = $now - (int) ( $rec['at'] ?? 0 );
+		$now     = null === $now ? time() : (int) $now;
+		$age     = $now - (int) ( $rec['at'] ?? 0 );
+		$carried = isset( $rec['carried'] ) && is_array( $rec['carried'] ) ? $rec['carried'] : null;
 		if ( $age < self::MIN_AGE || ( 'pending' === ( $rec['state'] ?? '' ) && $age < self::PENDING_GRACE ) ) {
 			// The agent's own request may still be finishing (concurrent traffic).
 			return array( 'state' => 'deferred', 'reasons' => array(), 'reverted' => array() );
 		}
+		$incomplete = 'pending' === ( $rec['state'] ?? '' );
+		foreach ( null === $carried ? array() : (array) ( $carried['pending'] ?? array() ) as $at ) {
+			if ( $now - (int) $at < self::PENDING_GRACE ) {
+				return array( 'state' => 'deferred', 'reasons' => array(), 'reverted' => array() ); // R7-5: still in its grace.
+			}
+			$incomplete = true;
+		}
 		$reasons  = array();
 		$reverted = array();
-		if ( 'pending' === ( $rec['state'] ?? '' ) ) {
+		if ( $incomplete ) {
 			$reasons[] = 'final_check_incomplete';
 		}
-		if ( self::refusals() > (int) ( $rec['refusals_seen'] ?? 0 ) ) {
+		$seen = (int) ( $rec['refusals_seen'] ?? 0 );
+		if ( null !== $carried ) {
+			$seen = min( $seen, (int) ( $carried['refusals_seen'] ?? $seen ) );
+		}
+		if ( self::refusals() > $seen ) {
 			$reasons[] = 'post_request_blocked';
 		}
-		$port = RWGC_Agent_Draft_Store::port();
-		if ( $port instanceof RWGC_Agent_Live_Port && isset( $rec['sum'], $rec['ids'] ) ) {
-			$now = $port->live_snapshot();
+		// The baseline is the oldest unverified request's (R7-1).
+		$base = null !== $carried
+			? ( ! empty( $carried['has_baseline'] ) ? array( 'sum' => $carried['sum'], 'ids' => (array) $carried['ids'] ) : null )
+			: ( isset( $rec['sum'], $rec['ids'] ) ? array( 'sum' => $rec['sum'], 'ids' => (array) $rec['ids'] ) : null );
+		// A change belongs to the agent requests when its modified time is not
+		// after the first of them, or falls inside any of their windows.
+		$first   = null !== $carried ? min( (int) $carried['at'], (int) ( $rec['at'] ?? 0 ) ) : (int) ( $rec['at'] ?? 0 );
+		$windows = array_merge( null !== $carried ? array_map( 'intval', (array) ( $carried['windows'] ?? array() ) ) : array(), array( (int) ( $rec['at'] ?? 0 ) ) );
+		$port    = RWGC_Agent_Draft_Store::port();
+		if ( $port instanceof RWGC_Agent_Live_Port && null !== $base ) {
+			$rec['sum'] = $base['sum'];
+			$rec['ids'] = $base['ids'];
+			$now        = $port->live_snapshot();
 			if ( $now['sum'] !== $rec['sum'] ) {
-				$cut      = (int) $rec['at'] + self::SLACK;
-				$ours     = static function ( $id ) use ( $port, $cut ) {
+				$ours     = static function ( $id ) use ( $port, $first, $windows ) {
 					$p = $port->get( (int) $id );
 					if ( null === $p ) {
 						return true; // Gone: attributable, nothing later explains it.
 					}
 					$t = strtotime( (string) $p['modified'] . ' UTC' );
-					return false === $t || $t <= $cut;
+					if ( false === $t || $t <= $first + self::SLACK ) {
+						return true;
+					}
+					foreach ( $windows as $w ) {
+						if ( $t >= $w - self::SLACK && $t <= $w + self::SLACK ) {
+							return true;
+						}
+					}
+					return false;
 				};
 				$changed  = false;
 				foreach ( $now['ids'] as $id => $fp ) {
@@ -240,7 +318,8 @@ final class RWGC_Agent_Request_Check {
 			}
 		}
 		if ( array() !== $reasons ) {
-			RWGC_Agent_Writes::breach_after_request( (array) ( $rec['writes'] ?? array() ), $reasons[0], $store );
+			$writes = array_merge( null !== $carried ? (array) ( $carried['writes'] ?? array() ) : array(), (array) ( $rec['writes'] ?? array() ) );
+			RWGC_Agent_Writes::breach_after_request( $writes, $reasons[0], $store );
 		}
 		self::clear();
 		return array( 'state' => array() === $reasons ? 'clean' : 'breach', 'reasons' => $reasons, 'reverted' => $reverted );

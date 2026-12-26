@@ -121,6 +121,30 @@ class RWGC_AgentWriteGuardTest extends TestCase {
 		$this->assertNull( RWGC_Agent_Write_Guard::refusal( 'SELECT 1', 'hold', 'wp_posts', $this->ctx() ) );
 	}
 
+	public function test_r7_6_hold_allows_meta_only_on_own_drafts_that_are_not_live(): void {
+		$ctx             = $this->ctx();
+		$ctx['own']      = array( 7 );
+		$ctx['not_live'] = static function ( $id ) {
+			return 7 === (int) $id;
+		};
+		$hold = static function ( $sql ) use ( &$ctx ) {
+			return RWGC_Agent_Write_Guard::refusal( $sql, 'hold', 'wp_posts', $ctx );
+		};
+		$this->assertNull( $hold( "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (7, '_seo_title', 'x')" ) );
+		$this->assertNull( $hold( "UPDATE wp_postmeta SET meta_value = 'y' WHERE post_id = 7 AND meta_key = '_seo_title'" ) );
+		$this->assertNull( $hold( 'DELETE FROM wp_postmeta WHERE meta_id = 501' ), 'meta 501 belongs to draft 7' );
+		$this->assertSame( 'hold_post_write', $hold( "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (60, 'k', 'v')" ), 'not the agent\'s draft' );
+		$this->assertSame( 'hold_post_write', $hold( 'DELETE FROM wp_postmeta WHERE meta_id = 601' ) );
+		$this->assertSame( 'hold_post_write', $hold( "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (7, '_rwgc_agent_provider', 'x')" ), 'provenance' );
+		$this->assertSame( 'hold_post_write', $hold( "UPDATE wp_postmeta SET meta_value = 'x' WHERE post_id = 7 AND meta_key = '_RWGC_AGENT_provider'" ) );
+		$this->assertSame( 'hold_post_write', $hold( "UPDATE wp_posts SET post_title = 'x' WHERE ID = 7" ), 'post rows never' );
+		$this->assertSame( 'hold_post_write', $hold( "UPDATE wp_postmeta SET meta_value = 'x' WHERE meta_key = 'k'" ), 'unscoped' );
+		$ctx['not_live'] = static function () {
+			return false; // The draft became live.
+		};
+		$this->assertSame( 'hold_post_write', $hold( "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (7, '_seo_title', 'x')" ) );
+	}
+
 	public function test_r4_1_mail_and_http_are_not_blocked_while_holding(): void {
 		RWGC_Agent_Write_Guard::begin( 'apply' );
 		RWGC_Agent_Write_Guard::end();

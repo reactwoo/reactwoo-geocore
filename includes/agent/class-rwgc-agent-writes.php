@@ -407,7 +407,7 @@ final class RWGC_Agent_Writes {
 		$blocked = RWGC_Agent_Write_Guard::hold_blocked();
 		$changed = self::live_changes( self::$settled );
 		if ( array() === $blocked && null === $changed ) {
-			RWGC_Agent_Request_Check::update( array( 'state' => 'final_ok', 'refusals_seen' => RWGC_Agent_Request_Check::refusals() ) );
+			RWGC_Agent_Request_Check::update( array( 'state' => 'final_ok', 'refusals_seen' => RWGC_Agent_Request_Check::refusals() ), self::request_id() );
 			return array( 'blocked' => array(), 'changed' => false );
 		}
 		self::revert_live( $changed, array(), self::$settled );
@@ -428,10 +428,14 @@ final class RWGC_Agent_Writes {
 				'sum'           => is_array( self::$settled ) ? self::$settled['sum'] : '',
 				'ids'           => is_array( self::$settled ) ? self::$settled['ids'] : array(),
 				'refusals_seen' => RWGC_Agent_Request_Check::refusals(),
-			)
+			),
+			self::request_id()
 		);
 		return array( 'blocked' => $blocked, 'changed' => null !== $changed );
 	}
+
+	/** @var string|null This request's id. */
+	private static $request_id = null;
 
 	/**
 	 * This request's id (for merging records of several writes).
@@ -439,11 +443,10 @@ final class RWGC_Agent_Writes {
 	 * @return string
 	 */
 	private static function request_id() {
-		static $id = null;
-		if ( null === $id ) {
-			$id = uniqid( 'rq', true );
+		if ( null === self::$request_id ) {
+			self::$request_id = uniqid( 'rq', true );
 		}
-		return $id;
+		return self::$request_id;
 	}
 
 	/**
@@ -486,6 +489,7 @@ final class RWGC_Agent_Writes {
 	 * @return void
 	 */
 	public static function reset_hold_state() {
+		self::$request_id  = null; // Tests: the next write belongs to a new request.
 		self::$held_writes = array();
 		self::$settled     = null;
 		self::$final_runs  = 0;

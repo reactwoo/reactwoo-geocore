@@ -245,11 +245,33 @@ What remains in-process is WordPress itself and other plugins' save hooks during
   - more refusals than the final check saw → `post_request_blocked` (R6-2);
   - a different live set, for posts whose `post_modified_gmt` is no later than the agent request plus 5 s → `post_request_changed` (R6-1). Newly live posts go back to draft and lost ones get their status back. A later legitimate WordPress edit has a newer modified time and isn't blamed.
 - **On any of these:** the groups are switched off, the audit rows are marked `failed` with the reason, and the record is removed.
-- **Remaining limit:** code with its own connection that also forges a later `post_modified_gmt`, or changes only live meta, isn't attributed. That is for the optional, independent Cloud audit.
+- **Remaining limit:** code with its own connection that also forges a later `post_modified_gmt`, or changes only live meta, isn't attributed. That is for the optional, independent Cloud audit. The full threat boundary is below (R7).
+
+**R7-1 / R7-5: back-to-back agent requests (Grok 5am).** A second agent request used to replace a record that the next request had not checked yet. Its own `init` check is deferred while the first record is under 5 s old, so it re-baselined on a live set that already held the first request's destructor publish, and a `pending` record lost its `final_check_incomplete`. Now `put()` never replaces an unverified record from another request; it **carries it forward**:
+- the **baseline** (fingerprint) of the oldest unverified request, since agent writes only change drafts and the baseline stays valid;
+- its **writes**, so every request's audit rows fail together;
+- the **lowest refusal count**, so a refusal in request 1's destructor is still a breach even though request 2's final check counted it;
+- every **still-pending request** with its own time. It is reported as `final_check_incomplete` once its 60 s grace has passed. A request whose final check finishes late clears only its own entry: `update()` is bound to the request id and never changes another request's state.
+- **Attribution windows.** A change is attributed when its modified time is no later than the first request plus 5 s, or within 5 s of any of the carried requests. An editor's change made between two agent requests is not blamed.
+
+**R7-6.** A plugin's deferred (`shutdown`) meta save on the agent's **own** draft is allowed while holding, as long as the draft is not live: insert, update and delete by `meta_id` or `post_id`, looked up as in apply. Posts-table writes, meta of any other post, a draft that has gone live, and Core's own `_rwgc_agent*` keys stay refused (`hold_post_write`).
+
+**Threat boundary of the post-request check (Decision 439a).** It is **detection and partial recovery on the next request, not prevention.** On site, Core can't see or stop code running **after** its last shutdown function (destructors) **over its own database connection**. Paul accepted that class as residual risk, covered by next-request detection and the optional Cloud audit (Decision 439a). Within it:
+
+| Path | What happens |
+|---|---|
+| A publish or unpublish of a post | Detected on the next request at least 5 s later. Reverted (back to draft, or the status restored); group off; audit `failed`. **The post is publicly live until then (R7-4):** on an idle site until any request, and page caches, CDNs or crawlers may keep a copy. |
+| A live content edit or deletion | Detected (group off, audit `failed`), **not restored**: the fingerprint holds hashes, not content (R5-2). |
+| A change written more than 5 s after every agent request, with a real `NOW()` modified time, for example a slow destructor (R7-2) | **Not attributed**: indistinguishable from a later editor's change. |
+| A change to live post meta only, for example `_elementor_data` (R7-3) | **Not detected**: the fingerprint covers post rows, not meta. |
+| A forged future `post_modified_gmt` | **Not attributed.** |
+| Tampering with the check itself (R7-7): deleting `rwgc_agent_request_check`, setting `rwgc_agent_request_check_pending` to 0, rewriting `sum`/`ids`, or resetting `rwgc_agent_hold_refusals` | **Not detected.** On-site evidence can be rewritten by code that has the database. |
+
+Everything in the table needs first-party code (only reviewed ReactWoo plugins can register capabilities) to run its own connection from a destructor. The independent Cloud audit (optional, opt-in) is the control for these; Core never calls home for it (Decision 433).
 
 **R6-4.** Revision pruning follows a chain of revision parents (up to five levels) back to the draft. That covers a pruned revision that is itself a child of a revision: re-parenting to that revision, its row and its meta.
 
-**R6-5.** Hooks other plugins add during the draft write are now **kept**, so their deferred saves run. Their post writes are still refused by the hold, which is a documented side effect; options and other tables work. Removing a hook (for example the guard) is still a breach and is undone.
+**R6-5.** Hooks other plugins add during the draft write are now **kept**, so their deferred saves run. Their post writes are still refused by the hold; options, other tables and (R7-6) meta on the agent's own non-live draft work. Removing a hook (for example the guard) is still a breach and is undone.
 
 **R5-1 (revision limits).** `wp_delete_post()` of one of the draft's own revisions is allowed:
 - the two re-parent statements, `UPDATE posts SET post_parent = <draft> WHERE post_parent = <revision> AND post_type = 'attachment'|'revision'`, but only when the revision's parent is the draft;

@@ -73,6 +73,9 @@ final class RWGC_Agent_Write_Guard {
 	/** @var array<int, true> Posts Core's own write may change during apply. */
 	private static $allowed = array();
 
+	/** @var array<int, true> Drafts Core's own writes changed this request (R7-6: their meta may still change while holding). */
+	private static $own = array();
+
 	/** @var bool A posts INSERT was allowed; its id is read on the next call. */
 	private static $pending_insert = false;
 
@@ -129,6 +132,9 @@ final class RWGC_Agent_Write_Guard {
 	 */
 	public static function end() {
 		self::capture_insert();
+		if ( 'apply' === self::$phase ) {
+			self::$own += self::$allowed;
+		}
 		self::$phase = self::$held ? 'hold' : '';
 	}
 
@@ -205,6 +211,7 @@ final class RWGC_Agent_Write_Guard {
 	 * @return void
 	 */
 	public static function reset() {
+		self::$own = array();
 		self::$held         = false;
 		self::$phase        = '';
 		self::$hold_blocked = array();
@@ -439,7 +446,7 @@ final class RWGC_Agent_Write_Guard {
 			return 'write_during_prepare';
 		}
 		if ( 'hold' === $phase ) {
-			$ctx['allowed'] = array(); // No post or post meta may change after the write.
+			$ctx['allowed'] = array(); // No post may change after the write; meta only on own drafts (below).
 		}
 		if ( in_array( $verb, array( 'start', 'begin', 'commit', 'rollback', 'savepoint', 'release' ), true ) ) {
 			return null;
@@ -461,7 +468,22 @@ final class RWGC_Agent_Write_Guard {
 			return 'multi_table';
 		}
 		if ( 'hold' === $phase ) {
-			return 'hold_post_write'; // R4-1: nothing may change posts after the write.
+			if ( $on_posts ) {
+				return 'hold_post_write'; // R4-1: nothing may change posts after the write.
+			}
+			// R7-6: a plugin's deferred (shutdown) meta save on the agent's own
+			// draft is harmless while that draft is not live. Everything else,
+			// and Core's own provenance keys, stays refused.
+			foreach ( $lits as $lit ) {
+				if ( is_string( $lit ) && 0 === strpos( strtolower( $lit ), '_rwgc_agent' ) ) {
+					return 'hold_post_write';
+				}
+			}
+			$own = array_values( array_filter( array_map( 'intval', (array) ( $ctx['own'] ?? array() ) ), $ctx['not_live'] ?? array( __CLASS__, 'not_live' ) ) );
+			if ( array() === $own ) {
+				return 'hold_post_write';
+			}
+			return null === self::meta_refusal( $sk, $lits, $verb, $postmeta, $own, $ctx['lookup'] ?? null ) ? null : 'hold_post_write';
 		}
 		$allowed = array_map( 'intval', (array) ( $ctx['allowed'] ?? array() ) );
 		$lookup  = $ctx['lookup'] ?? null;
@@ -856,12 +878,25 @@ final class RWGC_Agent_Write_Guard {
 	}
 
 	/**
+	 * Whether a post exists and is not live (R7-6).
+	 *
+	 * @param int $id Post.
+	 * @return bool
+	 */
+	public static function not_live( $id ) {
+		$status = RWGC_Agent_Draft_Store::status( (int) $id );
+
+		return '' !== $status && ! in_array( $status, self::LIVE, true );
+	}
+
+	/**
 	 * @return array<string, mixed>
 	 */
 	private static function context() {
 		return array(
 			'postmeta' => self::meta_table(),
 			'allowed'  => array_keys( self::$allowed ),
+			'own'      => array_keys( self::$own ),
 			'lookup'   => null !== self::$lookup ? self::$lookup : array( __CLASS__, 'db_lookup' ),
 		);
 	}

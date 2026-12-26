@@ -791,6 +791,91 @@ class RWGC_AgentWritesTest extends TestCase {
 		$this->assertNull( RWGC_Agent_Request_Check::get() );
 	}
 
+	// --- R7 (Grok 5am): back-to-back agent requests ------------------------
+
+	public function test_r7_1_a_second_agent_request_does_not_rebaseline_over_an_unverified_publish(): void {
+		$this->write( array( 'title' => 'One' ) );
+		$this->assertSame( 'final_ok', RWGC_Agent_Writes::final_check( false )['changed'] ? 'changed' : RWGC_Agent_Request_Check::get()['state'] );
+		// Request 1's destructor publishes over its own connection, after the final check.
+		$this->posts->posts[60]['status'] = 'publish';
+		// Request 2 arrives 1 s later: its own init check is deferred (MIN_AGE)...
+		RWGC_Agent_Writes::reset_hold_state();
+		$this->assertSame( 'deferred', RWGC_Agent_Request_Check::verify( $this->store, time() + 1 )['state'] );
+		// ...and it writes, with a live set that already contains the publish.
+		$this->assertSame( '', $this->reason( $this->write( array( 'title' => 'Two' ) ) ) );
+		$this->assertSame( array( 'blocked' => array(), 'changed' => false ), RWGC_Agent_Writes::final_check( false ) );
+		$res = RWGC_Agent_Request_Check::verify( $this->store, time() + 10 );
+		$this->assertSame( array( 'post_request_changed' ), $res['reasons'], 'judged against request 1\'s baseline' );
+		$this->assertSame( 'draft', $this->posts->posts[60]['status'] );
+		$this->assertSame( array( 'failed', 'failed' ), array( $this->store->rows[0]['outcome'], $this->store->rows[1]['outcome'] ), 'both requests\' writes' );
+		$this->assertTrue( in_array( 'targeting', RWGC_Agent_Writes::tripped(), true ) );
+		$this->assertNull( RWGC_Agent_Request_Check::get() );
+	}
+
+	public function test_r7_1_a_refusal_after_the_first_final_check_survives_the_next_request(): void {
+		$this->write( array() );
+		RWGC_Agent_Writes::final_check( false );
+		$this->assertSame( '', RWGC_Agent_Write_Guard::filter_query( "UPDATE `wp_posts` SET `post_status` = 'publish' WHERE `ID` = 60" ), 'refused in a destructor' );
+		RWGC_Agent_Writes::reset_hold_state();
+		$this->write( array( 'title' => 'Two' ) );
+		RWGC_Agent_Writes::final_check( false ); // Counts the refusal as "seen" for request 2 only.
+		$res = RWGC_Agent_Request_Check::verify( $this->store, time() + 10 );
+		$this->assertSame( array( 'post_request_blocked' ), $res['reasons'] );
+	}
+
+	public function test_r7_5_a_pending_record_is_not_lost_to_the_next_agent_request(): void {
+		$this->write( array() );
+		$first = RWGC_Agent_Request_Check::get()['request'];
+		// Request 1's final check never runs (a shutdown callback threw).
+		RWGC_Agent_Writes::reset_hold_state();
+		$this->write( array( 'title' => 'Two' ) );
+		RWGC_Agent_Writes::final_check( false );
+		$this->assertSame( 'final_ok', RWGC_Agent_Request_Check::get()['state'] );
+		$this->assertArrayHasKey( $first, RWGC_Agent_Request_Check::get()['carried']['pending'] );
+		$this->assertSame( 'deferred', RWGC_Agent_Request_Check::verify( $this->store, time() + 10 )['state'], 'request 1 may still be running' );
+		$res = RWGC_Agent_Request_Check::verify( $this->store, time() + 61 );
+		$this->assertSame( array( 'final_check_incomplete' ), $res['reasons'] );
+		$this->assertSame( array( 'failed', 'failed' ), array( $this->store->rows[0]['outcome'], $this->store->rows[1]['outcome'] ) );
+	}
+
+	public function test_r7_5_a_slow_first_request_that_finishes_cleanly_is_not_blamed(): void {
+		$this->write( array() );
+		$first = RWGC_Agent_Request_Check::get()['request'];
+		RWGC_Agent_Writes::reset_hold_state();
+		$this->write( array( 'title' => 'Two' ) );
+		RWGC_Agent_Writes::final_check( false );
+		// Request 1's final check finishes after request 2 wrote its record.
+		RWGC_Agent_Request_Check::update( array( 'state' => 'final_ok', 'refusals_seen' => RWGC_Agent_Request_Check::refusals() ), $first );
+		$rec = RWGC_Agent_Request_Check::get();
+		$this->assertSame( array(), $rec['carried']['pending'] );
+		$this->assertSame( 'final_ok', $rec['state'], 'request 1 did not touch request 2\'s record' );
+		$this->assertNotSame( $first, $rec['request'] );
+		$this->assertSame( 'clean', RWGC_Agent_Request_Check::verify( $this->store, time() + 61 )['state'] );
+		$this->assertSame( array( 'applied', 'applied' ), array( $this->store->rows[0]['outcome'], $this->store->rows[1]['outcome'] ) );
+	}
+
+	public function test_r7_a_wordpress_edit_between_agent_requests_is_not_blamed(): void {
+		$this->write( array() );
+		RWGC_Agent_Writes::final_check( false );
+		$this->posts->posts[60]['status']   = 'publish';
+		$this->posts->posts[60]['modified'] = gmdate( 'Y-m-d H:i:s', time() + 30 ); // An editor, 30 s later.
+		RWGC_Agent_Writes::reset_hold_state();
+		$this->write( array( 'title' => 'Two' ) );
+		RWGC_Agent_Writes::final_check( false );
+		$this->assertSame( 'clean', RWGC_Agent_Request_Check::verify( $this->store, time() + 70 )['state'] );
+		$this->assertSame( 'publish', $this->posts->posts[60]['status'] );
+	}
+
+	public function test_r7_6_a_deferred_meta_save_on_the_agents_own_draft_is_allowed(): void {
+		$this->assertSame( '', $this->reason( $this->write( array( 'object_id' => 7, 'expected_revision' => $this->rev( 7 ), 'title' => 'Edited' ) ) ) );
+		// A plugin's save_post hook saves meta on the draft from shutdown.
+		$this->assertNotSame( '', RWGC_Agent_Write_Guard::filter_query( "INSERT INTO `wp_postmeta` (`post_id`, `meta_key`, `meta_value`) VALUES (7, '_seo_title', 'x')" ) );
+		$this->assertSame( '', RWGC_Agent_Write_Guard::filter_query( "INSERT INTO `wp_postmeta` (`post_id`, `meta_key`, `meta_value`) VALUES (50, '_seo_title', 'x')" ), 'a live post stays refused' );
+		$this->assertSame( '', RWGC_Agent_Write_Guard::filter_query( "INSERT INTO `wp_postmeta` (`post_id`, `meta_key`, `meta_value`) VALUES (7, '_rwgc_agent_provider', 'other')" ), 'provenance stays refused' );
+		$this->assertSame( '', RWGC_Agent_Write_Guard::filter_query( "UPDATE `wp_posts` SET `post_title` = 'x' WHERE `ID` = 7" ), 'post rows stay refused' );
+		$this->assertSame( 3, count( RWGC_Agent_Write_Guard::hold_blocked() ) );
+	}
+
 	public function test_r6_two_writes_in_one_request_are_both_failed(): void {
 		$this->write( array( 'title' => 'One' ) );
 		$this->write( array( 'title' => 'Two' ) );
