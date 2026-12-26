@@ -61,6 +61,37 @@ final class RWGC_ContextAttributionEarlyTest extends TestCase {
 		$this->assertSame( 'newsletter', RWGC_Context_Attribution::resolve()['source'] );
 	}
 
+	public function test_touch_cookie_is_json_and_the_next_page_still_has_the_campaign(): void {
+		$_GET['utm_source']   = 'newsletter';
+		$_GET['utm_campaign'] = 'spring sale';
+		RWGC_Context_Attribution::persist_early();
+		$sent = RWGC_Context_Attribution::sent_cookies();
+
+		// The value handed to setcookie() is the JSON. setcookie() encodes it once, and PHP
+		// urldecodes it back to this string. Pre-encoding it would leave %7B%22… in $_COOKIE,
+		// which WordPress sanitize_text_field() deletes before json_decode().
+		$stored_raw = (string) ( $sent['rwgc_ft'] ?? '' );
+		$this->assertStringStartsWith( '{', $stored_raw );
+		$stored = json_decode( $stored_raw, true );
+		$this->assertIsArray( $stored );
+		$this->assertSame( 'newsletter', $stored['source'] );
+		$this->assertSame( 'spring sale', $stored['campaign'] );
+
+		// The next page view has no UTM. PHP urldecodes the Set-Cookie value back to JSON.
+		$_GET    = array();
+		$_COOKIE = array(
+			'rwgc_ft' => (string) $sent['rwgc_ft'],
+			'rwgc_st' => (string) $sent['rwgc_st'],
+			'rwgc_rv' => 'n',
+		);
+		RWGC_Context_Attribution::reset();
+		$next = RWGC_Context_Attribution::resolve();
+		$this->assertSame( 'newsletter', $next['source'] );
+		$this->assertSame( 'spring sale', $next['campaign'] );
+		$this->assertSame( 'newsletter', $next['first_touch']['source'] );
+		$this->assertFalse( $next['returning_visitor'] );
+	}
+
 	public function test_early_persist_can_be_turned_off_and_the_first_resolve_still_writes_them(): void {
 		$GLOBALS['rwgc_test_filters']['rwgc_context_attribution_persist_early'] = static function () {
 			return false;

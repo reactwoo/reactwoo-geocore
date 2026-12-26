@@ -11,7 +11,21 @@ if ( ! function_exists( 'sanitize_text_field' ) ) {
 	 * @return string
 	 */
 	function sanitize_text_field( $str ) {
-		return is_scalar( $str ) ? (string) $str : '';
+		if ( ! is_scalar( $str ) ) {
+			return '';
+		}
+		$filtered = (string) $str;
+		// Same percent-octet removal as WordPress _sanitize_text_fields(). A touch cookie
+		// that is still percent-encoded is destroyed if that runs before json_decode().
+		$found = false;
+		while ( preg_match( '/%[a-f0-9]{2}/i', $filtered, $match ) ) {
+			$filtered = str_replace( $match[0], '', $filtered );
+			$found    = true;
+		}
+		if ( $found ) {
+			$filtered = trim( (string) preg_replace( '/ +/', ' ', $filtered ) );
+		}
+		return $filtered;
 	}
 }
 

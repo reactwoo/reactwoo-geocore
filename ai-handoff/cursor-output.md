@@ -3,6 +3,27 @@
 ## Status
 done
 
+First-touch and session-touch cookies (`rwgc_ft`, `rwgc_st`) round-trip on the next page view. The JSON is no longer percent-encoded before `setcookie()`.
+
+## Files changed
+- `includes/context/class-rwgc-context-attribution.php` — store JSON; decode JSON, then a single percent-encoded legacy value. Do not run `sanitize_text_field()` on the blob.
+- `tests/bootstrap.php` — `sanitize_text_field()` removes percent-encoded octets, matching WordPress.
+- `tests/Engine/RWGC_ContextAttributionEarlyTest.php` — sent value is JSON and the next page keeps the campaign.
+- `tests/Engine/RWGC_ContextAttributionTest.php` — plain JSON and a 1.9.35 percent-encoded cookie both read.
+- `CHANGELOG.md` — Unreleased note.
+
+## Not changed
+- `rwgc_rv` and `rwgc_returning` (plain values). No version bump.
+
+## Commands
+- `php /tmp/phpunit-9.6.phar --bootstrap tests/bootstrap.php --stderr` — 456 tests, 22976 assertions, 4 skipped, OK.
+
+## Remaining errors
+- None from this check.
+
+## Status
+done
+
 Geo Core 1.9.34 skips `setcookie()` for `rwgc_rv`, `rwgc_returning`, and attribution snapshots once headers are sent. The Weather Strip page on the clean site no longer prints the warning.
 
 ## Files changed
