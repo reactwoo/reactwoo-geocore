@@ -5,10 +5,7 @@ All notable changes to **reactwoo-geocore** are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.9.38] - 2026-12-26
-
-### Fixed
-- **Admin screens no longer scroll sideways on wide screens.** The ReactWoo admin shell had a -20px right margin with nothing to absorb it, so every shell page was 20px wider than the window from 783px up (Grok, P22-5; PR #147.)
+## [1.10.0] - 2026-12-29
 
 ### Added
 - **Agent write foundation (RG-102), off by default.** Satellites register agent write capabilities with Core, and Core publishes them as WordPress Abilities through one policy:
@@ -30,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The next-request check no longer takes an editor's own save for a late agent change: a person's save leaves a protected fingerprint mark, and a post is excused only while that mark still matches it (R8-1). The check's record is written and cleared under the write lock (R8-3).
 
   Uninstall removes Core's agent post meta, agent options and scheduled purge on every site, and keeps the agent audit table as evidence (N9-2). The architecture doc tells operators that changes saved through an application password near agent writes are treated as the agent's (N9-1).
+
+## [1.9.38] - 2026-12-26
+
+### Fixed
+- **Admin screens no longer scroll sideways on wide screens.** The ReactWoo admin shell had a -20px right margin with nothing to absorb it, so every shell page was 20px wider than the window from 783px up (Grok, P22-5; PR #147.)
 
 ## [1.9.37] - 2026-12-24
 
