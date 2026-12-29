@@ -252,7 +252,19 @@ What remains in-process is WordPress itself and other plugins' save hooks during
 - its **writes**, so every request's audit rows fail together;
 - the **lowest refusal count**, so a refusal in request 1's destructor is still a breach even though request 2's final check counted it;
 - every **still-pending request** with its own time. It is reported as `final_check_incomplete` once its 60 s grace has passed. A request whose final check finishes late clears only its own entry: `update()` is bound to the request id and never changes another request's state.
-- **Attribution windows.** A change is attributed when its modified time is no later than the first request plus 5 s, or within 5 s of any of the carried requests. An editor's change made between two agent requests is not blamed.
+- **Attribution windows.** A change is attributed when its modified time is no later than the first request plus 5 s, or within 5 s either side of any of the carried requests, **unless a person saved it last** (R8-1, below). Timing alone cannot tell an editor's publish in those seconds from a late agent change, so before R8-1 an editor's publish within about 5 s of an agent write was put back to draft.
+
+**R8-1: a person's own save is not taken for a late agent change (Grok 5cf).** When a post is saved through WordPress (`wp_after_insert_post`) in a request that is **not** an agent request, Core stores the post's fingerprint (the live-snapshot hash: status, modified time, slug, parent, order, password, type, title, content, excerpt) in the post meta `_rwgc_agent_editor_change`. The check treats a changed post as the person's, not the agent's, only while that mark still **equals the post's current fingerprint**, so a later change by any path is attributed again. The mark is written only when all of these hold:
+- agent writes are on, or a record is waiting;
+- the request has no agent write or hold (the agent's shutdown callbacks and destructors run while holding, so they never mark);
+- it is not cron and not authenticated with an application password (the agent's credential);
+- a logged-in user who may edit that post made the save.
+
+The key is under the `_rwgc_agent` prefix, so the hold refuses an agent request's own `$wpdb` write of it (R7-6 keeps that prefix refused). Not covered: an editor's **permanent deletion** within the window (no post is left to carry the mark) is still treated as the agent's; that fails closed (group off, audit `failed`).
+
+**R8-3.** The run writes the record (`put()`) **before** releasing the write lock, and the next request's check judges and clears the record **under the same lock** (or defers when an agent request holds it). Two agent requests, or a check and an agent request, can no longer overwrite or clear each other's record.
+
+**R8-2: what "pending" costs (documented, not changed).** While any carried request is still `pending`, the whole check waits for its 60 s grace. A later request's destructor publish therefore stays public for **up to about 60 s**, not 5 s. And one breach fails **every** audit row in the carried chain, including requests that were clean. Both fail closed.
 
 **R7-6.** A plugin's deferred (`shutdown`) meta save on the agent's **own** draft is allowed while holding, as long as the draft is not live: insert, update and delete by `meta_id` or `post_id`, looked up as in apply. Posts-table writes, meta of any other post, a draft that has gone live, and Core's own `_rwgc_agent*` keys stay refused (`hold_post_write`).
 
@@ -260,11 +272,13 @@ What remains in-process is WordPress itself and other plugins' save hooks during
 
 | Path | What happens |
 |---|---|
-| A publish or unpublish of a post | Detected on the next request at least 5 s later. Reverted (back to draft, or the status restored); group off; audit `failed`. **The post is publicly live until then (R7-4):** on an idle site until any request, and page caches, CDNs or crawlers may keep a copy. |
+| A publish or unpublish of a post | Detected on the next request at least 5 s later (**up to about 60 s** while a carried request is still `pending`, R8-2). Reverted (back to draft, or the status restored); group off; audit `failed`. **The post is publicly live until then (R7-4):** on an idle site until any request, and page caches, CDNs or crawlers may keep a copy. |
 | A live content edit or deletion | Detected (group off, audit `failed`), **not restored**: the fingerprint holds hashes, not content (R5-2). |
 | A change written more than 5 s after every agent request, with a real `NOW()` modified time, for example a slow destructor (R7-2) | **Not attributed**: indistinguishable from a later editor's change. |
 | A change to live post meta only, for example `_elementor_data` (R7-3) | **Not detected**: the fingerprint covers post rows, not meta. |
 | A forged future `post_modified_gmt` | **Not attributed.** |
+| A forged editor mark: writing `_rwgc_agent_editor_change` with the post's new fingerprint over its own connection (R8-1) | **Not attributed.** Same class as a forged modified time: it needs its own connection, which the hold cannot see. |
+| An editor's change near an agent write (R8-1) | **Not blamed** when the person saved it last in their own request. A permanent deletion in the window is still blamed (fails closed). |
 | Tampering with the check itself (R7-7): deleting `rwgc_agent_request_check`, setting `rwgc_agent_request_check_pending` to 0, rewriting `sum`/`ids`, or resetting `rwgc_agent_hold_refusals` | **Not detected.** On-site evidence can be rewritten by code that has the database. |
 
 Everything in the table needs first-party code (only reviewed ReactWoo plugins can register capabilities) to run its own connection from a destructor. The independent Cloud audit (optional, opt-in) is the control for these; Core never calls home for it (Decision 433).

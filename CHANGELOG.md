@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
   Cloud audit forwarding waits for the Decision Cloud contract. See `docs/architecture/RG-102-AGENT-WRITE-FOUNDATION.md`.
 
+  The next-request check no longer takes an editor's own save for a late agent change: a person's save leaves a protected fingerprint mark, and a post is excused only while that mark still matches it (R8-1). The check's record is written and cleared under the write lock (R8-3).
+
 ## [1.9.37] - 2026-12-24
 
 ### Security

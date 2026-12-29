@@ -59,6 +59,8 @@ final class RWGC_Agent_Writes_Bootstrap {
 		add_action( 'init', array( __CLASS__, 'schedule' ) );
 		// R6-1/R6-2/R6-3: verify the previous agent request early in the next one.
 		add_action( 'init', array( 'RWGC_Agent_Request_Check', 'verify_if_pending' ), -100 );
+		// R8-1: a person's own save is not taken for a late agent change.
+		add_action( 'wp_after_insert_post', array( 'RWGC_Agent_Request_Check', 'note_editor_change' ), PHP_INT_MAX, 1 );
 		/**
 		 * Satellites register agent write capabilities here.
 		 *

@@ -95,6 +95,39 @@ interface RWGC_Agent_Live_Port {
 }
 
 /**
+ * R8-1: editor markers. A change saved by a person in their own request
+ * (not an agent request) leaves the post's fingerprint in protected meta,
+ * so the post-request check can tell it apart from a late agent change.
+ */
+interface RWGC_Agent_Editor_Port {
+
+	/**
+	 * The post's fingerprint in the live-snapshot format ("status|hash"), '' when gone.
+	 *
+	 * @param int $id Post.
+	 * @return string
+	 */
+	public function fingerprint( $id );
+
+	/**
+	 * The fingerprint an editor's save left, '' when none.
+	 *
+	 * @param int $id Post.
+	 * @return string
+	 */
+	public function editor_mark( $id );
+
+	/**
+	 * Record an editor's save.
+	 *
+	 * @param int    $id Post.
+	 * @param string $fp Fingerprint.
+	 * @return bool
+	 */
+	public function set_editor_mark( $id, $fp );
+}
+
+/**
  * Draft store.
  */
 final class RWGC_Agent_Draft_Store {
@@ -256,7 +289,34 @@ final class RWGC_Agent_Draft_Store {
  * WordPress implementation. Every write passes post_status "draft"
  * explicitly and runs inside RWGC_Agent_Writes' publish guard.
  */
-final class RWGC_Agent_WP_Post_Port implements RWGC_Agent_Post_Port, RWGC_Agent_Live_Port {
+final class RWGC_Agent_WP_Post_Port implements RWGC_Agent_Post_Port, RWGC_Agent_Live_Port, RWGC_Agent_Editor_Port {
+
+	/**
+	 * {@inheritdoc}
+	 */
+	public function fingerprint( $id ) {
+		global $wpdb;
+		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'get_row' ) ) {
+			return '';
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- core table; same columns as live_snapshot().
+		$r = $wpdb->get_row( $wpdb->prepare( "SELECT post_status, MD5(CONCAT_WS('|', post_status, post_modified_gmt, post_name, post_parent, menu_order, post_password, post_type, post_title, post_content, post_excerpt)) AS f FROM {$wpdb->posts} WHERE ID = %d", (int) $id ), ARRAY_A );
+		return is_array( $r ) ? $r['post_status'] . '|' . $r['f'] : '';
+	}
+
+	/**
+	 * {@inheritdoc}
+	 */
+	public function editor_mark( $id ) {
+		return function_exists( 'get_post_meta' ) ? (string) get_post_meta( (int) $id, RWGC_Agent_Request_Check::EDITOR_MARK, true ) : '';
+	}
+
+	/**
+	 * {@inheritdoc}
+	 */
+	public function set_editor_mark( $id, $fp ) {
+		return function_exists( 'update_post_meta' ) && false !== update_post_meta( (int) $id, RWGC_Agent_Request_Check::EDITOR_MARK, (string) $fp );
+	}
 
 	/**
 	 * {@inheritdoc}
@@ -371,7 +431,33 @@ final class RWGC_Agent_WP_Post_Port implements RWGC_Agent_Post_Port, RWGC_Agent_
 /**
  * In-memory implementation (tests).
  */
-final class RWGC_Agent_Memory_Post_Port implements RWGC_Agent_Post_Port, RWGC_Agent_Live_Port {
+final class RWGC_Agent_Memory_Post_Port implements RWGC_Agent_Post_Port, RWGC_Agent_Live_Port, RWGC_Agent_Editor_Port {
+
+	/**
+	 * {@inheritdoc}
+	 */
+	public function fingerprint( $id ) {
+		$p = $this->posts[ (int) $id ] ?? null;
+		return null === $p ? '' : $p['status'] . '|' . md5( $p['title'] . '|' . $p['content'] . '|' . $p['excerpt'] . '|' . $p['modified'] );
+	}
+
+	/**
+	 * {@inheritdoc}
+	 */
+	public function editor_mark( $id ) {
+		return (string) ( $this->posts[ (int) $id ]['meta'][ RWGC_Agent_Request_Check::EDITOR_MARK ] ?? '' );
+	}
+
+	/**
+	 * {@inheritdoc}
+	 */
+	public function set_editor_mark( $id, $fp ) {
+		if ( ! isset( $this->posts[ (int) $id ] ) ) {
+			return false;
+		}
+		$this->posts[ (int) $id ]['meta'][ RWGC_Agent_Request_Check::EDITOR_MARK ] = (string) $fp;
+		return true;
+	}
 
 	/**
 	 * {@inheritdoc}

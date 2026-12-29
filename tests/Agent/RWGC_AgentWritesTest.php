@@ -158,6 +158,27 @@ final class RWGC_Test_Hostile_Listener_Port implements RWGC_Agent_Post_Port, RWG
 }
 
 /**
+ * Audit store that records the post-request record at unlock time (R8-3).
+ */
+final class RWGC_Test_Unlock_Spy_Store implements RWGC_Agent_Audit_Store {
+	/** @var RWGC_Agent_Audit_Memory_Store */
+	public $inner;
+	/** @var list<array<string, mixed>|null> */
+	public $at_unlock = array();
+	public function __construct( RWGC_Agent_Audit_Memory_Store $inner ) { $this->inner = $inner; }
+	public function available() { return $this->inner->available(); }
+	public function begin( array $row ) { return $this->inner->begin( $row ); }
+	public function finish( $id, $outcome, array $fields ) { return $this->inner->finish( $id, $outcome, $fields ); }
+	public function deny( array $row ) { return $this->inner->deny( $row ); }
+	public function count_applied_since( $since, $agent_id ) { return $this->inner->count_applied_since( $since, $agent_id ); }
+	public function purge_before( $before ) { return $this->inner->purge_before( $before ); }
+	public function lock() { return $this->inner->lock(); }
+	public function unlock() { $this->at_unlock[] = RWGC_Agent_Request_Check::get(); $this->inner->unlock(); }
+	public function mark_stale_pending( $before ) { return $this->inner->mark_stale_pending( $before ); }
+	public function find_by_idempotency( $agent_id, $key ) { return $this->inner->find_by_idempotency( $agent_id, $key ); }
+}
+
+/**
  * Audit store whose close-out always fails (RG102-3).
  */
 final class RWGC_Test_Unclosable_Store implements RWGC_Agent_Audit_Store {
@@ -233,6 +254,7 @@ class RWGC_AgentWritesTest extends TestCase {
 	}
 
 	protected function tearDown(): void {
+		RWGC_Agent_Request_Check::set_editor_env( null );
 		RWGC_Agent_Draft_Store::set_port( null );
 		RWGC_Agent_Write_Guard::set_env( null );
 		RWGC_Agent_Writes::reset_hold_state();
@@ -864,6 +886,141 @@ class RWGC_AgentWritesTest extends TestCase {
 		RWGC_Agent_Writes::final_check( false );
 		$this->assertSame( 'clean', RWGC_Agent_Request_Check::verify( $this->store, time() + 70 )['state'] );
 		$this->assertSame( 'publish', $this->posts->posts[60]['status'] );
+	}
+
+	// --- R8 (Grok 5cf) -------------------------------------------------------
+
+	/**
+	 * An editor's own request (logged in, may edit, not cron, no app password).
+	 */
+	private function editor_request(): void {
+		RWGC_Agent_Request_Check::set_editor_env(
+			static function () {
+				return array( 'active' => true, 'cron' => false, 'agent' => false, 'user' => true, 'can_edit' => true );
+			}
+		);
+	}
+
+	/**
+	 * A new page an editor publishes "now" (modified inside the agent window).
+	 */
+	private function editor_publishes_new_page( int $id ): void {
+		$this->posts->posts[ $id ] = array( 'type' => 'page', 'status' => 'publish', 'title' => 'Editor page', 'content' => 'x', 'excerpt' => '', 'modified' => gmdate( 'Y-m-d H:i:s', time() + 2 ), 'meta' => array() );
+		RWGC_Agent_Request_Check::note_editor_change( $id ); // wp_after_insert_post in the editor's request.
+	}
+
+	public function test_r8_1_fp_editor_single_write_an_editor_publication_near_one_agent_write_is_kept(): void {
+		$this->write( array() );
+		RWGC_Agent_Writes::final_check( false );
+		RWGC_Agent_Writes::reset_hold_state(); // The editor's request is a different process.
+		$this->editor_request();
+		$this->editor_publishes_new_page( 300 ); // 2 s after write A.
+		$res = RWGC_Agent_Request_Check::verify( $this->store, time() + 7 );
+		$this->assertSame( 'clean', $res['state'] );
+		$this->assertSame( 'publish', $this->posts->posts[300]['status'] );
+		$this->assertSame( 'applied', $this->store->rows[0]['outcome'] );
+		$this->assertSame( array(), RWGC_Agent_Writes::tripped() );
+	}
+
+	public function test_r8_1_fp_editor_between_writes_an_editor_publication_between_two_agent_writes_is_kept(): void {
+		$this->write( array( 'title' => 'One' ) );
+		RWGC_Agent_Writes::final_check( false );
+		RWGC_Agent_Writes::reset_hold_state();
+		$this->editor_request();
+		$this->editor_publishes_new_page( 300 ); // 2 s after A, 1 s before B.
+		RWGC_Agent_Writes::reset_hold_state();
+		$this->assertSame( 'deferred', RWGC_Agent_Request_Check::verify( $this->store, time() + 1 )['state'] );
+		$this->assertSame( '', $this->reason( $this->write( array( 'title' => 'Two' ) ) ) );
+		RWGC_Agent_Writes::final_check( false );
+		$res = RWGC_Agent_Request_Check::verify( $this->store, time() + 10 );
+		$this->assertSame( 'clean', $res['state'] );
+		$this->assertSame( 'publish', $this->posts->posts[300]['status'] );
+		$this->assertSame( array( 'applied', 'applied' ), array( $this->store->rows[0]['outcome'], $this->store->rows[1]['outcome'] ) );
+		$this->assertSame( array(), RWGC_Agent_Writes::tripped() );
+	}
+
+	public function test_r8_1_an_editor_unpublishing_or_editing_a_live_post_near_an_agent_write_is_not_blamed(): void {
+		$this->write( array() );
+		RWGC_Agent_Writes::final_check( false );
+		RWGC_Agent_Writes::reset_hold_state();
+		$this->editor_request();
+		$this->posts->posts[50]['status']   = 'draft';
+		$this->posts->posts[50]['modified'] = gmdate( 'Y-m-d H:i:s', time() + 2 );
+		RWGC_Agent_Request_Check::note_editor_change( 50 );
+		$this->assertSame( 'clean', RWGC_Agent_Request_Check::verify( $this->store, time() + 7 )['state'] );
+		$this->assertSame( 'draft', $this->posts->posts[50]['status'], 'the editor\'s unpublish stays' );
+	}
+
+	public function test_r8_1_a_change_after_the_editor_save_is_still_attributed(): void {
+		$this->write( array() );
+		RWGC_Agent_Writes::final_check( false );
+		RWGC_Agent_Writes::reset_hold_state();
+		$this->editor_request();
+		$this->posts->posts[300] = array( 'type' => 'page', 'status' => 'draft', 'title' => 'Editor page', 'content' => 'x', 'excerpt' => '', 'modified' => gmdate( 'Y-m-d H:i:s', time() + 1 ), 'meta' => array() );
+		RWGC_Agent_Request_Check::note_editor_change( 300 ); // The editor saved a draft...
+		$this->posts->posts[300]['status'] = 'publish'; // ...then a late change (own connection) publishes it.
+		$res = RWGC_Agent_Request_Check::verify( $this->store, time() + 7 );
+		$this->assertSame( array( 'post_request_changed' ), $res['reasons'], 'the mark no longer matches the post' );
+		$this->assertSame( 'draft', $this->posts->posts[300]['status'] );
+	}
+
+	public function test_r8_1_only_a_persons_own_request_leaves_a_mark(): void {
+		$cases = array(
+			'agent writes off and no record' => array( 'active' => false, 'cron' => false, 'agent' => false, 'user' => true, 'can_edit' => true ),
+			'cron'                           => array( 'active' => true, 'cron' => true, 'agent' => false, 'user' => true, 'can_edit' => true ),
+			'application password (agent)'   => array( 'active' => true, 'cron' => false, 'agent' => true, 'user' => true, 'can_edit' => true ),
+			'logged out'                     => array( 'active' => true, 'cron' => false, 'agent' => false, 'user' => false, 'can_edit' => false ),
+			'no edit rights'                 => array( 'active' => true, 'cron' => false, 'agent' => false, 'user' => true, 'can_edit' => false ),
+		);
+		foreach ( $cases as $label => $env ) {
+			RWGC_Agent_Request_Check::set_editor_env(
+				static function () use ( $env ) {
+					return $env;
+				}
+			);
+			RWGC_Agent_Request_Check::note_editor_change( 50 );
+			$this->assertSame( '', $this->posts->editor_mark( 50 ), $label );
+		}
+		// Inside an agent request (its shutdown callbacks and destructors run while holding).
+		$this->editor_request();
+		$this->write( array() );
+		$this->assertTrue( RWGC_Agent_Write_Guard::held() );
+		RWGC_Agent_Request_Check::note_editor_change( 50 );
+		$this->assertSame( '', $this->posts->editor_mark( 50 ), 'an agent request never marks' );
+		$this->assertSame( '', RWGC_Agent_Write_Guard::filter_query( "INSERT INTO `wp_postmeta` (`post_id`, `meta_key`, `meta_value`) VALUES (50, '" . RWGC_Agent_Request_Check::EDITOR_MARK . "', 'x')" ), 'nor can it write the mark through $wpdb' );
+		RWGC_Agent_Writes::reset_hold_state();
+		RWGC_Agent_Request_Check::note_editor_change( 50 );
+		$this->assertSame( $this->posts->fingerprint( 50 ), $this->posts->editor_mark( 50 ), 'a person\'s own request does' );
+	}
+
+	public function test_r8_1_an_agent_late_publish_is_still_reverted_with_marks_in_use(): void {
+		// R6-1 still holds when editors are active: an unmarked late publish is the agent's.
+		$this->editor_request();
+		$this->write( array() );
+		RWGC_Agent_Writes::final_check( false );
+		$this->posts->posts[60]['status'] = 'publish'; // Destructor, own connection, no mark.
+		$res = RWGC_Agent_Request_Check::verify( $this->store, time() + 10 );
+		$this->assertSame( array( 'post_request_changed' ), $res['reasons'] );
+		$this->assertSame( 'draft', $this->posts->posts[60]['status'] );
+	}
+
+	public function test_r8_3_the_record_is_written_before_the_lock_is_released(): void {
+		$spy = new RWGC_Test_Unlock_Spy_Store( $this->store );
+		$this->assertSame( '', $this->reason( $this->write( array(), array(), 'user:3:app:abc', $spy ) ) );
+		$this->assertNotEmpty( $spy->at_unlock );
+		$this->assertIsArray( $spy->at_unlock[0], 'put() ran while the lock was still held' );
+		$this->assertFalse( $this->store->locked, 'and the lock was released' );
+	}
+
+	public function test_r8_3_the_check_does_not_run_while_an_agent_request_holds_the_lock(): void {
+		$this->write( array() );
+		RWGC_Agent_Writes::final_check( false );
+		$this->assertTrue( $this->store->lock() ); // A concurrent agent request is writing its record.
+		$this->assertSame( 'deferred', RWGC_Agent_Request_Check::verify( $this->store, time() + 10 )['state'] );
+		$this->assertNotNull( RWGC_Agent_Request_Check::get(), 'nothing cleared' );
+		$this->store->unlock();
+		$this->assertSame( 'clean', RWGC_Agent_Request_Check::verify( $this->store, time() + 10 )['state'] );
+		$this->assertFalse( $this->store->locked, 'the check releases the lock' );
 	}
 
 	public function test_r7_6_a_deferred_meta_save_on_the_agents_own_draft_is_allowed(): void {

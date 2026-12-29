@@ -349,25 +349,30 @@ final class RWGC_Agent_Writes {
 				'audit_id'  => $audit_id,
 			);
 		} finally {
-			$store->unlock();
-			if ( RWGC_Agent_Write_Guard::held() ) {
-				$port = RWGC_Agent_Draft_Store::port();
-				if ( $port instanceof RWGC_Agent_Live_Port ) {
-					self::$settled = $port->live_snapshot();
+			try {
+				if ( RWGC_Agent_Write_Guard::held() ) {
+					$port = RWGC_Agent_Draft_Store::port();
+					if ( $port instanceof RWGC_Agent_Live_Port ) {
+						self::$settled = $port->live_snapshot();
+					}
+					self::queue_final_check();
+					// R6-1/R6-3: leave a record for the next request to verify.
+					// R8-3: written before the lock is released, so a concurrent
+					// agent request reads it and carries it instead of overwriting it.
+					RWGC_Agent_Request_Check::put(
+						array(
+							'request'       => self::request_id(),
+							'at'            => time(),
+							'sum'           => is_array( self::$settled ) ? self::$settled['sum'] : '',
+							'ids'           => is_array( self::$settled ) ? self::$settled['ids'] : array(),
+							'writes'        => self::held_write_refs(),
+							'state'         => 'pending',
+							'refusals_seen' => RWGC_Agent_Request_Check::refusals(),
+						)
+					);
 				}
-				self::queue_final_check();
-				// R6-1/R6-3: leave a record for the next request to verify.
-				RWGC_Agent_Request_Check::put(
-					array(
-						'request'       => self::request_id(),
-						'at'            => time(),
-						'sum'           => is_array( self::$settled ) ? self::$settled['sum'] : '',
-						'ids'           => is_array( self::$settled ) ? self::$settled['ids'] : array(),
-						'writes'        => self::held_write_refs(),
-						'state'         => 'pending',
-						'refusals_seen' => RWGC_Agent_Request_Check::refusals(),
-					)
-				);
+			} finally {
+				$store->unlock();
 			}
 		}
 	}

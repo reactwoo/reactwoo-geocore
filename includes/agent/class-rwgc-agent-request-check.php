@@ -56,11 +56,53 @@ final class RWGC_Agent_Request_Check {
 	/** A "pending" record younger than this may still be running its final check. */
 	const PENDING_GRACE = 60;
 
+	/**
+	 * R8-1: post meta holding the fingerprint a person's save left. Under the
+	 * guarded "_rwgc_agent" prefix, so an agent request (and its shutdown
+	 * callbacks and destructors, which run while holding) cannot write it
+	 * through WordPress.
+	 */
+	const EDITOR_MARK = '_rwgc_agent_editor_change';
+
 	/** @var array<string, mixed> Fallback storage without WordPress (tests). */
 	private static $mem = array();
 
 	/** @var bool Re-entry guard for the counter (it runs inside the query filter). */
 	private static $counting = false;
+
+	/** @var callable|null fn( int $post_id ): array<string, bool>, for tests (R8-1). */
+	private static $editor_env = null;
+
+	/**
+	 * For tests: the request facts note_editor_change() reads.
+	 *
+	 * @param callable|null $fn fn( int $post_id ): array{active:bool, cron:bool, agent:bool, user:bool, can_edit:bool}.
+	 * @return void
+	 */
+	public static function set_editor_env( $fn ) {
+		self::$editor_env = is_callable( $fn ) ? $fn : null;
+	}
+
+	/**
+	 * The facts about this request that decide whether a save is a person's.
+	 *
+	 * @param int $post_id Post.
+	 * @return array{active:bool, cron:bool, agent:bool, user:bool, can_edit:bool}
+	 */
+	private static function editor_env( $post_id ) {
+		if ( null !== self::$editor_env ) {
+			return (array) call_user_func( self::$editor_env, (int) $post_id ) + array( 'active' => false, 'cron' => false, 'agent' => false, 'user' => false, 'can_edit' => false );
+		}
+		$wp   = function_exists( 'get_option' );
+		$user = $wp && function_exists( 'get_current_user_id' ) && (int) get_current_user_id() > 0;
+		return array(
+			'active'   => $wp && ( (bool) get_option( RWGC_Agent_Write_Policy::OPTION_ENABLED, false ) || (bool) get_option( self::FLAG, 0 ) ),
+			'cron'     => function_exists( 'wp_doing_cron' ) && wp_doing_cron(),
+			'agent'    => '' !== RWGC_Agent_Writes::agent_id(),
+			'user'     => $user,
+			'can_edit' => $user && function_exists( 'current_user_can' ) && current_user_can( 'edit_post', (int) $post_id ),
+		);
+	}
 
 	/**
 	 * Save the record for this request.
@@ -211,6 +253,57 @@ final class RWGC_Agent_Request_Check {
 	}
 
 	/**
+	 * R8-1 (wp_after_insert_post): a person saved a post in their own request.
+	 * Leave its fingerprint so the post-request check does not take this
+	 * change for a late agent change. Only for a logged-in user with edit
+	 * rights on the post, in a request that is not an agent request (no
+	 * agent write or hold in this process, no application password), and
+	 * not from cron. Only while agent writes are on or a record is waiting.
+	 *
+	 * @param int $post_id Post.
+	 * @return void
+	 */
+	public static function note_editor_change( $post_id ) {
+		$post_id = (int) $post_id;
+		if ( $post_id <= 0 ) {
+			return;
+		}
+		if ( RWGC_Agent_Write_Guard::held() || '' !== RWGC_Agent_Write_Guard::phase() ) {
+			return; // An agent request, including its shutdown and destructors.
+		}
+		$env = self::editor_env( $post_id );
+		if ( ! $env['active'] || $env['cron'] || $env['agent'] || ! $env['user'] || ! $env['can_edit'] ) {
+			return;
+		}
+		$port = RWGC_Agent_Draft_Store::port();
+		if ( ! $port instanceof RWGC_Agent_Editor_Port ) {
+			return;
+		}
+		$fp = $port->fingerprint( $post_id );
+		if ( '' !== $fp ) {
+			$port->set_editor_mark( $post_id, $fp );
+		}
+	}
+
+	/**
+	 * R8-1: the post's last change was a person's save (the mark still
+	 * matches the post as it is now). Any later change, by any path, changes
+	 * the fingerprint and the mark no longer excuses it.
+	 *
+	 * @param object $port Port.
+	 * @param int    $id   Post.
+	 * @return bool
+	 */
+	private static function editor_owned( $port, $id ) {
+		if ( ! $port instanceof RWGC_Agent_Editor_Port ) {
+			return false;
+		}
+		$mark = $port->editor_mark( (int) $id );
+		$fp   = $port->fingerprint( (int) $id );
+		return '' !== $mark && '' !== $fp && hash_equals( $mark, $fp );
+	}
+
+	/**
 	 * init: run the check when a record is waiting.
 	 *
 	 * @return void
@@ -233,6 +326,34 @@ final class RWGC_Agent_Request_Check {
 	 * @return array{state:string, reasons:list<string>, reverted:list<int>}
 	 */
 	public static function verify( $store = null, $now = null ) {
+		if ( null === self::get() ) {
+			return array( 'state' => 'none', 'reasons' => array(), 'reverted' => array() );
+		}
+		// R8-3: judge and clear the record under the same lock agent requests
+		// hold while they write it, so a concurrent agent request's record is
+		// never cleared unseen.
+		$lock = null !== $store ? $store : ( class_exists( 'RWGC_Agent_Audit', false ) && function_exists( 'get_option' ) ? RWGC_Agent_Audit::store() : null );
+		if ( is_object( $lock ) && method_exists( $lock, 'lock' ) ) {
+			if ( ! $lock->lock() ) {
+				return array( 'state' => 'deferred', 'reasons' => array(), 'reverted' => array() );
+			}
+			try {
+				return self::evaluate( $store, $now );
+			} finally {
+				$lock->unlock();
+			}
+		}
+		return self::evaluate( $store, $now );
+	}
+
+	/**
+	 * The check itself (under the lock).
+	 *
+	 * @param RWGC_Agent_Audit_Store|null $store Audit store.
+	 * @param int|null                    $now   Time.
+	 * @return array{state:string, reasons:list<string>, reverted:list<int>}
+	 */
+	private static function evaluate( $store, $now ) {
 		$rec = self::get();
 		if ( null === $rec ) {
 			return array( 'state' => 'none', 'reasons' => array(), 'reverted' => array() );
@@ -281,6 +402,9 @@ final class RWGC_Agent_Request_Check {
 					$p = $port->get( (int) $id );
 					if ( null === $p ) {
 						return true; // Gone: attributable, nothing later explains it.
+					}
+					if ( self::editor_owned( $port, (int) $id ) ) {
+						return false; // R8-1: a person saved it last, in their own request.
 					}
 					$t = strtotime( (string) $p['modified'] . ' UTC' );
 					if ( false === $t || $t <= $first + self::SLACK ) {
