@@ -4,7 +4,7 @@ Tags: geo, geolocation, country, location, block
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 1.9.38
+Stable tag: 1.10.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -177,6 +177,9 @@ Off by default. An administrator must enable “Share anonymous experience event
 == Changelog ==
 
 Recent releases are listed here. Older notes: https://github.com/reactwoo/reactwoo-geocore/blob/main/CHANGELOG.md and the history of this file on GitHub.
+
+= 1.10.0 =
+* New, off by default: a foundation that lets approved AI agents prepare drafts on your site through WordPress Abilities. Nothing changes unless an administrator turns it on. Agents can only create or update drafts (never publish or edit live content), every change is recorded in an audit log, and writes are rate-limited. Everything runs on your site; nothing is sent to ReactWoo.
 
 = 1.9.38 =
 * Fixed: ReactWoo admin screens no longer scroll sideways on screens 783px and wider. The admin shell was 20px wider than the window.
