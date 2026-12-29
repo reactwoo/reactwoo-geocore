@@ -34,6 +34,12 @@ final class RWGC_Standalone_License_Provider implements RWGC_Entitlement_Provide
 			'sites.max'             => array( 'allowed' => true, 'limit' => 1 ),
 			'team_members.max'      => array( 'allowed' => true, 'limit' => 1 ),
 			'history.days'          => array( 'allowed' => true, 'limit' => null ),
+			// RG-102 D1: agent write groups. Switches and capabilities still
+			// default off; these only say the licence covers them.
+			'mcp.write.targeting'     => array( 'allowed' => $pro, 'limit' => null ),
+			'mcp.write.page_versions' => array( 'allowed' => $pro, 'limit' => null ),
+			'mcp.write.experiments'   => array( 'allowed' => $optimise, 'limit' => null ),
+			'mcp.write.commerce'      => array( 'allowed' => $commerce, 'limit' => null ),
 		);
 
 		/**

@@ -75,3 +75,6 @@ jobs:
 
       - name: Satellite updater transient
         run: composer test:satellite-updater
+
+      - name: RG-102 agent write surface (R2-5 listing, R2-6 management mode)
+        run: composer test:agent-surface
