@@ -1023,6 +1023,19 @@ class RWGC_AgentWritesTest extends TestCase {
 		$this->assertFalse( $this->store->locked, 'the check releases the lock' );
 	}
 
+	public function test_n9_2_uninstall_removes_agent_state_and_keeps_the_audit_table(): void {
+		$u = (string) file_get_contents( dirname( __DIR__, 2 ) . '/uninstall.php' );
+		$this->assertStringContainsString( "esc_like( '_rwgc_agent_' )", $u, 'every _rwgc_agent_* meta key' );
+		$this->assertStringStartsWith( '_rwgc_agent_', RWGC_Agent_Draft_Store::PROVENANCE );
+		$this->assertStringStartsWith( '_rwgc_agent_', RWGC_Agent_Request_Check::EDITOR_MARK );
+		foreach ( array( RWGC_Agent_Request_Check::OPTION, RWGC_Agent_Request_Check::FLAG, RWGC_Agent_Request_Check::REFUSALS, RWGC_Agent_Write_Policy::OPTION_ENABLED, RWGC_Agent_Write_Policy::OPTION_GROUPS, RWGC_Agent_Audit::PURGE_HOOK, 'rwgc_agent_write_lock' ) as $name ) {
+			$this->assertStringContainsString( "'" . $name . "'", $u, $name );
+		}
+		$this->assertSame( 2, substr_count( $u, 'rwgc_uninstall_agent_data_for_site();' ), 'single site and every network site' );
+		$this->assertStringNotContainsString( 'rwgc_agent_audit`', $u, 'the audit table is kept' );
+		$this->assertSame( 1, substr_count( $u, 'DROP TABLE' ) );
+	}
+
 	public function test_r7_6_a_deferred_meta_save_on_the_agents_own_draft_is_allowed(): void {
 		$this->assertSame( '', $this->reason( $this->write( array( 'object_id' => 7, 'expected_revision' => $this->rev( 7 ), 'title' => 'Edited' ) ) ) );
 		// A plugin's save_post hook saves meta on the draft from shutdown.

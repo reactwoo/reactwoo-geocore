@@ -38,6 +38,7 @@ function rwgc_uninstall_ab_tests() {
 			foreach ( $site_ids as $site_id ) {
 				switch_to_blog( (int) $site_id );
 				rwgc_uninstall_ab_tests_for_site();
+				rwgc_uninstall_agent_data_for_site();
 				restore_current_blog();
 			}
 			return;
@@ -45,6 +46,34 @@ function rwgc_uninstall_ab_tests() {
 	}
 
 	rwgc_uninstall_ab_tests_for_site();
+	rwgc_uninstall_agent_data_for_site();
+}
+
+/**
+ * RG-102 (N9-2): remove agent write state for the current site.
+ *
+ * Deletes Core's `_rwgc_agent_*` post meta (provenance and editor marks), the
+ * post-request check record, its flag and refusal counter, the agent write
+ * switches (so a reinstall starts dormant) and the scheduled audit purge.
+ * The agent audit table is kept on purpose: it is the 12-month evidence of
+ * what agents changed.
+ *
+ * @return void
+ */
+function rwgc_uninstall_agent_data_for_site() {
+	global $wpdb;
+
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- one-off cleanup of Core's own meta keys.
+	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE meta_key LIKE %s", $wpdb->esc_like( '_rwgc_agent_' ) . '%' ) );
+	foreach ( array( 'rwgc_agent_request_check', 'rwgc_agent_request_check_pending', 'rwgc_agent_hold_refusals', 'rwgc_agent_write_lock', 'reactwoo_agent_writes_enabled', 'reactwoo_agent_write_groups' ) as $option ) {
+		delete_option( $option );
+	}
+	if ( function_exists( 'wp_clear_scheduled_hook' ) ) {
+		wp_clear_scheduled_hook( 'rwgc_agent_audit_purge' );
+	}
+	if ( function_exists( 'wp_cache_flush' ) ) {
+		wp_cache_flush();
+	}
 }
 
 /**

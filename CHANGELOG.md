@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
   The next-request check no longer takes an editor's own save for a late agent change: a person's save leaves a protected fingerprint mark, and a post is excused only while that mark still matches it (R8-1). The check's record is written and cleared under the write lock (R8-3).
 
+  Uninstall removes Core's agent post meta, agent options and scheduled purge on every site, and keeps the agent audit table as evidence (N9-2). The architecture doc tells operators that changes saved through an application password near agent writes are treated as the agent's (N9-1).
+
 ## [1.9.37] - 2026-12-24
 
 ### Security
