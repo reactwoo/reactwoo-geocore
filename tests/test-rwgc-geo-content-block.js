@@ -147,6 +147,9 @@ assert(src.indexOf('tries++ > 40') === -1, 'builder mount must not give up after
 assert(src.indexOf('props.isSelected') !== -1, 'mount follows block selection');
 assert(src.indexOf('setRuleBuilderNode') !== -1, 'mount runs when the inspector node is attached');
 
+assert(src.indexOf("countryVisibilityMode: v") !== -1, 'country mode changes must write countryVisibilityMode');
+assert(src.indexOf("mode: 'hide_if' === v ? 'hide' : 'show'") !== -1, 'country mode changes must keep the legacy mode key in sync');
+
 assert(src.indexOf('InnerBlocks') !== -1, 'edit must render InnerBlocks');
 assert(src.indexOf('InnerBlocks.Content') !== -1, 'save must persist InnerBlocks.Content');
 assert(src.indexOf('deprecated:') !== -1, 'previous self-closing save needs a deprecated entry');

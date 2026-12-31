@@ -177,7 +177,7 @@ class RWGC_Surface_Settings {
 
 		$settings = array(
 			'egp_enable_geo_targeting'        => $country_on ? 'yes' : '',
-			'rwgc_country_visibility_mode'    => self::normalize_mode_value( $attrs['countryVisibilityMode'] ?? $attrs['mode'] ?? 'show_if' ),
+			'rwgc_country_visibility_mode'    => self::block_country_mode( $attributes, $attrs ),
 			'egp_countries'                   => is_array( $attrs['showCountries'] ) ? $attrs['showCountries'] : array(),
 			'rwgc_enable_visibility_rules'    => $visibility_on ? 'yes' : '',
 			'rwgc_visibility_rules_mode'      => self::normalize_mode_value( $attrs['visibilityRulesMode'] ?? 'show_if' ),
@@ -277,6 +277,31 @@ class RWGC_Surface_Settings {
 		);
 
 		return self::normalize( $settings );
+	}
+
+	/**
+	 * Country mode for a Geo Content block.
+	 *
+	 * Blocks saved before the split schema stored `mode` as `show` or `hide`
+	 * and had no `countryVisibilityMode`. WordPress fills that new key with
+	 * the block.json default `show_if`, and `wp_parse_args()` does the same,
+	 * so a saved `hide` must still win unless the block already stores
+	 * `hide_if`.
+	 *
+	 * @param array<string, mixed> $attributes Raw block attributes.
+	 * @param array<string, mixed> $attrs      Attributes after defaults.
+	 * @return string
+	 */
+	private static function block_country_mode( array $attributes, array $attrs ) {
+		$current = self::normalize_mode_value( $attrs['countryVisibilityMode'] ?? 'show_if' );
+		if ( 'hide_if' === $current ) {
+			return 'hide_if';
+		}
+		$legacy = array_key_exists( 'mode', $attributes ) ? $attributes['mode'] : ( $attrs['mode'] ?? 'show' );
+		if ( 'hide_if' === self::normalize_mode_value( $legacy ) ) {
+			return 'hide_if';
+		}
+		return 'show_if';
 	}
 
 	/**
