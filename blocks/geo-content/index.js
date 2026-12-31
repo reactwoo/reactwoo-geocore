@@ -369,7 +369,10 @@
 									{ label: __('Hide when country matches', 'reactwoo-geocore'), value: 'hide_if' },
 								],
 								onChange: function (v) {
-									setAttr('countryVisibilityMode', v);
+									props.setAttributes({
+										countryVisibilityMode: v,
+										mode: 'hide_if' === v ? 'hide' : 'show',
+									});
 								},
 						  })
 						: null,

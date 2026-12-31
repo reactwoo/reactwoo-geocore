@@ -34,6 +34,21 @@ if ( ! function_exists( 'do_shortcode' ) ) {
 	}
 }
 
+if ( ! function_exists( 'rwgc_get_visitor_country' ) ) {
+	/**
+	 * @return string
+	 */
+	function rwgc_get_visitor_country() {
+		if ( array_key_exists( 'rwgc_test_country', $GLOBALS ) ) {
+			return (string) $GLOBALS['rwgc_test_country'];
+		}
+		if ( class_exists( 'RWGC_API', false ) && method_exists( 'RWGC_API', 'get_visitor_country' ) ) {
+			return (string) RWGC_API::get_visitor_country();
+		}
+		return '';
+	}
+}
+
 if ( ! function_exists( 'home_url' ) ) {
 	/**
 	 * @param string $path Path.
@@ -123,6 +138,54 @@ final class RWGCGeoContentBlockTest extends TestCase {
 		$this->assertStringContainsString( 'editor_script_handle()', $src );
 		$this->assertStringNotContainsString( "wp_script_is( 'rwgc-geo-content-editor', 'enqueued' )", $src );
 		$this->assertStringNotContainsString( "wp_add_inline_script(\n\t\t\t'rwgc-geo-content-editor'", $src );
+	}
+
+	public function test_legacy_hide_mode_still_hides_in_the_selected_country(): void {
+		$attrs = array(
+			'showCountries' => array( 'US' ),
+			'mode'          => 'hide',
+		);
+
+		$GLOBALS['rwgc_test_country'] = 'US';
+		$this->assertSame( '', RWGC_Gutenberg::render_geo_content_block( $attrs, self::INNER ) );
+
+		$GLOBALS['rwgc_test_country'] = 'GB';
+		$html = RWGC_Gutenberg::render_geo_content_block( $attrs, self::INNER );
+		$this->assertStringContainsString( self::INNER, $html );
+		unset( $GLOBALS['rwgc_test_country'] );
+	}
+
+	public function test_legacy_hide_mode_survives_wordpress_default_country_visibility_mode(): void {
+		$attrs = array(
+			'enableCountryTargeting'  => false,
+			'countryVisibilityMode'   => 'show_if',
+			'showCountries'           => array( 'US' ),
+			'mode'                    => 'hide',
+		);
+
+		$settings = RWGC_Surface_Settings::from_block_attributes( $attrs );
+		$this->assertSame( 'hide_if', $settings['rwgc_country_visibility_mode'] );
+
+		$GLOBALS['rwgc_test_country'] = 'US';
+		$this->assertSame( '', RWGC_Gutenberg::render_geo_content_block( $attrs, self::INNER ) );
+		unset( $GLOBALS['rwgc_test_country'] );
+	}
+
+	public function test_explicit_show_if_is_unchanged_when_legacy_mode_is_show(): void {
+		$attrs = array(
+			'enableCountryTargeting' => true,
+			'countryVisibilityMode'  => 'show_if',
+			'showCountries'          => array( 'US' ),
+			'mode'                   => 'show',
+		);
+
+		$GLOBALS['rwgc_test_country'] = 'US';
+		$html = RWGC_Gutenberg::render_geo_content_block( $attrs, self::INNER );
+		$this->assertStringContainsString( self::INNER, $html );
+
+		$GLOBALS['rwgc_test_country'] = 'GB';
+		$this->assertSame( '', RWGC_Gutenberg::render_geo_content_block( $attrs, self::INNER ) );
+		unset( $GLOBALS['rwgc_test_country'] );
 	}
 
 	public function test_inner_content_renders_when_hide_if_rule_does_not_match(): void {
