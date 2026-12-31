@@ -39,7 +39,13 @@ if ( ! function_exists( 'rwgc_get_visitor_country' ) ) {
 	 * @return string
 	 */
 	function rwgc_get_visitor_country() {
-		return isset( $GLOBALS['rwgc_test_country'] ) ? (string) $GLOBALS['rwgc_test_country'] : '';
+		if ( array_key_exists( 'rwgc_test_country', $GLOBALS ) ) {
+			return (string) $GLOBALS['rwgc_test_country'];
+		}
+		if ( class_exists( 'RWGC_API', false ) && method_exists( 'RWGC_API', 'get_visitor_country' ) ) {
+			return (string) RWGC_API::get_visitor_country();
+		}
+		return '';
 	}
 }
 
