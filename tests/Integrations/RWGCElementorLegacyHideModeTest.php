@@ -47,7 +47,15 @@ if ( ! function_exists( 'rwgc_get_visitor_country' ) ) {
 	 * @return string
 	 */
 	function rwgc_get_visitor_country() {
-		return isset( $GLOBALS['rwgc_test_visitor_country'] ) ? (string) $GLOBALS['rwgc_test_visitor_country'] : '';
+		if ( array_key_exists( 'rwgc_test_visitor_country', $GLOBALS ) ) {
+			return (string) $GLOBALS['rwgc_test_visitor_country'];
+		}
+		// PHPUnit loads this file before tests that define the real helper.
+		// Keep suite behaviour: resolve through RWGC_API when it is available.
+		if ( class_exists( 'RWGC_API', false ) ) {
+			return RWGC_API::get_visitor_country();
+		}
+		return '';
 	}
 }
 
