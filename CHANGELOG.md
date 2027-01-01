@@ -5,6 +5,11 @@ All notable changes to **reactwoo-geocore** are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- Elementor widgets, sections, and containers saved with the pre-split hide mode (`rwgc_visibility_mode: hide_if`) honour that mode again. Elementor fills the newer country-mode control with its `show_if` default, which previously inverted hide: listed-country visitors saw the element and everyone else did not.
+
 ## [1.10.0] - 2026-12-29
 
 ### Added

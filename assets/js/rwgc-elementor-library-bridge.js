@@ -746,6 +746,18 @@
 			return;
 		}
 		bindLibrarySelect($panel);
+		bindCountryModeSync($panel);
+	}
+
+	function bindCountryModeSync($panel) {
+		var $countryMode = $panel.find('.elementor-control-rwgc_country_visibility_mode select');
+		if (!$countryMode.length || $countryMode.data('rwgcCountryModeBound')) {
+			return;
+		}
+		$countryMode.data('rwgcCountryModeBound', true);
+		$countryMode.on('change.rwgcCountryMode', function () {
+			syncLegacyCountryMode($panel);
+		});
 	}
 
 	indexRows();
@@ -814,10 +826,64 @@
 		}
 	}
 
+	function savedSetting(model, key) {
+		if (!model || typeof model.get !== 'function') {
+			return undefined;
+		}
+		var settings = model.get('settings');
+		if (!settings) {
+			return undefined;
+		}
+		if (typeof settings.get === 'function') {
+			return settings.get(key);
+		}
+		return settings[key];
+	}
+
+	function migrateLegacyCountryMode(panel) {
+		var $panel = $('#elementor-panel-inner');
+		if (!$panel.length) {
+			return;
+		}
+		var model = panel && panel.model ? panel.model : null;
+		var savedCountryMode = savedSetting(model, 'rwgc_country_visibility_mode');
+		if (savedCountryMode) {
+			return;
+		}
+		var legacy = savedSetting(model, 'rwgc_visibility_mode');
+		if (!legacy) {
+			var $legacy = $panel.find('.elementor-control-rwgc_visibility_mode input');
+			legacy = $legacy.length ? $legacy.val() : '';
+		}
+		if (normalizeVisibilityMode(legacy) !== 'hide_if') {
+			return;
+		}
+		var $countryMode = $panel.find('.elementor-control-rwgc_country_visibility_mode select');
+		if ($countryMode.length && $countryMode.val() !== 'hide_if') {
+			$countryMode.val('hide_if').trigger('change');
+		}
+	}
+
+	function syncLegacyCountryMode($panel) {
+		var $countryMode = $panel.find('.elementor-control-rwgc_country_visibility_mode select');
+		var $legacy = $panel.find('.elementor-control-rwgc_visibility_mode input');
+		if (!$countryMode.length || !$legacy.length) {
+			return;
+		}
+		var normalized = normalizeVisibilityMode($countryMode.val());
+		if ($legacy.val() !== normalized) {
+			$legacy.val(normalized).trigger('input').trigger('change');
+		}
+	}
+
 	function onOpenEditor(panel) {
 		watchEditorView(panel);
 		watchOpenPanel();
+		migrateLegacyCountryMode(panel);
 		scheduleScan();
+		setTimeout(function () {
+			migrateLegacyCountryMode(panel);
+		}, 120);
 	}
 
 	function installEditorHooks() {

@@ -3,6 +3,31 @@
 ## Status
 needs-review
 
+Honour legacy Elementor hide mode on the frontend. Not merged, tagged, or released.
+
+## Files changed
+- `includes/integrations/elementor/class-rwgc-elementor-frontend.php` — read saved Elementor JSON instead of control defaults; drop unsaved `show_if` mode defaults so a pre-split `rwgc_visibility_mode: hide_if` still hides.
+- `assets/js/rwgc-elementor-library-bridge.js` — when the new country-mode key was never saved, show hide in the inspector and keep the hidden legacy field aligned after a mode change.
+- `tests/Integrations/RWGCElementorLegacyHideModeTest.php` — US hidden / GB shown for legacy hide; explicit new show/hide unchanged.
+- `CHANGELOG.md` — unreleased fix note.
+
+## Not changed
+- Gutenberg Geo Content legacy `mode: hide` (open PR #150).
+- Attribution touch-cookie double encode (open PR #137).
+- Version bump, merge, or tag.
+
+## Commands run
+- Reproduced before the fix: legacy hide-in-US rendered for US and hid for GB.
+- After the fix: US hidden, GB shown. Explicit new `hide_if` / `show_if` unchanged.
+- `php /tmp/phpunit-9.6.phar -c phpunit.xml.dist tests/Integrations/RWGCElementorLegacyHideModeTest.php` — 4 tests, OK.
+- `php /tmp/phpunit-9.6.phar -c phpunit.xml.dist tests/Integrations/RWGCGeoContentEscapePathsTest.php` — 8 tests, OK.
+- `node tests/test-rwgc-elementor-rule-status.js` — OK.
+
+## Remaining errors
+None in the files above.
+
+## Prior pass
+
 RG-102 PR #146 rebased onto Geo Core 1.9.37 (`edf620fe`) and R3-1 through R3-4 closed. Not merged, tagged, or released.
 
 ## Files changed

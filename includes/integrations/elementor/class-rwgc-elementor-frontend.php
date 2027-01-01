@@ -141,7 +141,13 @@ class RWGC_Elementor_Frontend {
 	 * When Atomic schema rejects a saved prop (e.g. legacy `string` countries after
 	 * the `string-array` chips change), `get_atomic_settings()` returns null for that
 	 * key while other props remain. Empty countries then fail-open and show FR content
-	 * to UK visitors — recover geo keys from raw `get_settings()`.
+	 * to UK visitors — recover geo keys from the saved settings.
+	 *
+	 * Elementor `get_settings()` fills unsaved controls with their defaults, including
+	 * `rwgc_country_visibility_mode` = `show_if`. A widget saved before the split
+	 * schema only has `rwgc_visibility_mode` = `hide_if`. Treating that default as a
+	 * saved choice inverts hide. Saved JSON from `get_data( 'settings' )` is the
+	 * source of truth for whether the new mode key was actually stored.
 	 *
 	 * @param \Elementor\Element_Base $element Element.
 	 * @return array<string, mixed>
@@ -149,8 +155,11 @@ class RWGC_Elementor_Frontend {
 	private static function get_element_settings( $element ) {
 		$settings = array();
 		$raw      = array();
+		$saved    = self::saved_element_settings( $element );
 
-		if ( is_object( $element ) && method_exists( $element, 'get_settings' ) ) {
+		if ( null !== $saved ) {
+			$raw = $saved;
+		} elseif ( is_object( $element ) && method_exists( $element, 'get_settings' ) ) {
 			$maybe_raw = $element->get_settings();
 			if ( is_array( $maybe_raw ) ) {
 				$raw = $maybe_raw;
@@ -172,9 +181,50 @@ class RWGC_Elementor_Frontend {
 		}
 
 		$settings = self::merge_raw_geo_settings( $settings, $raw );
+		$settings = self::drop_unsaved_mode_defaults( $settings, $saved );
 
 		if ( class_exists( 'RWGC_Surface_Settings', false ) ) {
 			$settings = RWGC_Surface_Settings::normalize( $settings );
+		}
+
+		return $settings;
+	}
+
+	/**
+	 * Saved Elementor settings JSON, without control defaults.
+	 *
+	 * @param mixed $element Element.
+	 * @return array<string, mixed>|null Null when the element cannot expose saved data.
+	 */
+	private static function saved_element_settings( $element ) {
+		if ( ! is_object( $element ) || ! method_exists( $element, 'get_data' ) ) {
+			return null;
+		}
+		$saved = $element->get_data( 'settings' );
+		return is_array( $saved ) ? $saved : null;
+	}
+
+	/**
+	 * Drop a resolved mode that Elementor filled from the control default.
+	 *
+	 * `show_if` is the default for both new mode keys. If that key was never
+	 * stored, leave it empty so {@see RWGC_Surface_Settings::normalize()} can
+	 * honour a legacy `rwgc_visibility_mode` of `hide_if`.
+	 *
+	 * @param array<string, mixed>      $settings Resolved settings.
+	 * @param array<string, mixed>|null $saved    Saved settings, or null when unknown.
+	 * @return array<string, mixed>
+	 */
+	private static function drop_unsaved_mode_defaults( array $settings, $saved ) {
+		if ( ! is_array( $saved ) ) {
+			return $settings;
+		}
+
+		foreach ( array( 'rwgc_country_visibility_mode', 'rwgc_visibility_rules_mode' ) as $key ) {
+			if ( array_key_exists( $key, $saved ) && self::raw_geo_value_has_data( $saved[ $key ] ) ) {
+				continue;
+			}
+			unset( $settings[ $key ] );
 		}
 
 		return $settings;
