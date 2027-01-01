@@ -280,9 +280,7 @@ class RWGC_Context_Attribution {
 			return self::empty_touch();
 		}
 
-		$raw = sanitize_text_field( wp_unslash( (string) $_COOKIE[ $cookie_key ] ) );
-		$raw = rawurldecode( $raw );
-		$val = json_decode( $raw, true );
+		$val = self::decode_touch_cookie( wp_unslash( (string) $_COOKIE[ $cookie_key ] ) );
 		if ( ! is_array( $val ) ) {
 			return self::empty_touch();
 		}
@@ -355,9 +353,37 @@ class RWGC_Context_Attribution {
 		$cookie_path  = defined( 'COOKIEPATH' ) && COOKIEPATH ? COOKIEPATH : '/';
 		$cookie_domain = defined( 'COOKIE_DOMAIN' ) ? COOKIE_DOMAIN : '';
 		$secure = function_exists( 'is_ssl' ) ? (bool) is_ssl() : false;
-		self::send_cookie( $cookie_key, rawurlencode( $json ), $expire, $cookie_path, $cookie_domain, $secure );
-		// PHP presents cookie values already decoded. Keep that shape for this request.
+		// Pass the JSON itself. setcookie() URL-encodes once, and PHP urldecodes it back to
+		// this string on the next request. Encoding it here as well leaves %[0-9A-F]{2} in
+		// $_COOKIE. WordPress sanitize_text_field() deletes those octets, so the campaign
+		// snapshot never decodes on the next page.
+		self::send_cookie( $cookie_key, $json, $expire, $cookie_path, $cookie_domain, $secure );
 		$_COOKIE[ $cookie_key ] = $json;
+	}
+
+	/**
+	 * Decode a first-touch or session-touch cookie.
+	 *
+	 * New cookies are JSON. Cookies written by 1.9.35 were percent-encoded before
+	 * setcookie(), so PHP presents those still percent-encoded. The blob is not passed
+	 * through sanitize_text_field(): that removes percent-encoded octets and the JSON
+	 * is gone. Each field is sanitized after a successful decode.
+	 *
+	 * @param string $raw Cookie value after wp_unslash().
+	 * @return array<string, mixed>|null
+	 */
+	private static function decode_touch_cookie( $raw ) {
+		$raw = (string) $raw;
+		$val = json_decode( $raw, true );
+		if ( is_array( $val ) ) {
+			return $val;
+		}
+		$once = rawurldecode( $raw );
+		if ( $once === $raw ) {
+			return null;
+		}
+		$val = json_decode( $once, true );
+		return is_array( $val ) ? $val : null;
 	}
 
 	/**
