@@ -200,9 +200,11 @@ class RWGC_Surface_Settings {
 			return array();
 		}
 
-		$legacy_enabled = 'yes' === (string) get_post_meta( $post_id, '_rwgc_post_geo_enabled', true );
-		$country_on     = 'yes' === (string) get_post_meta( $post_id, '_rwgc_post_country_enabled', true );
-		$visibility_on  = 'yes' === (string) get_post_meta( $post_id, '_rwgc_post_visibility_rules_enabled', true );
+		$legacy_enabled            = 'yes' === (string) get_post_meta( $post_id, '_rwgc_post_geo_enabled', true );
+		$country_enabled_stored    = 'yes' === (string) get_post_meta( $post_id, '_rwgc_post_country_enabled', true );
+		$visibility_enabled_stored = 'yes' === (string) get_post_meta( $post_id, '_rwgc_post_visibility_rules_enabled', true );
+		$country_on                = $country_enabled_stored;
+		$visibility_on             = $visibility_enabled_stored;
 
 		if ( ! $country_on && ! $visibility_on && $legacy_enabled ) {
 			$use_portable = 'yes' === (string) get_post_meta( $post_id, '_rwgc_post_use_portable_targeting', true );
@@ -213,15 +215,33 @@ class RWGC_Surface_Settings {
 			}
 		}
 
-		$mode = (string) get_post_meta( $post_id, '_rwgc_post_geo_mode', true );
-		if ( '' === (string) get_post_meta( $post_id, '_rwgc_post_country_visibility_mode', true ) && '' !== $mode ) {
+		$mode                 = (string) get_post_meta( $post_id, '_rwgc_post_geo_mode', true );
+		$stored_country_mode  = (string) get_post_meta( $post_id, '_rwgc_post_country_visibility_mode', true );
+		$country_mode         = $stored_country_mode;
+		if ( '' === $stored_country_mode && '' !== $mode ) {
 			$country_mode = $mode;
-		} else {
-			$country_mode = (string) get_post_meta( $post_id, '_rwgc_post_country_visibility_mode', true );
+		} elseif (
+			'' !== $mode
+			&& ! $country_enabled_stored
+			&& $legacy_enabled
+			&& 'hide_if' === self::normalize_mode_value( $mode )
+			&& 'show_if' === self::normalize_mode_value( $stored_country_mode )
+		) {
+			// A previous Gutenberg save mapped an unset split-mode key to show_if.
+			// The new country toggle was never stored, so the legacy hide still wins.
+			$country_mode = $mode;
 		}
 
 		$visibility_mode = (string) get_post_meta( $post_id, '_rwgc_post_visibility_rules_mode', true );
 		if ( '' === $visibility_mode ) {
+			$visibility_mode = $mode;
+		} elseif (
+			'' !== $mode
+			&& ! $visibility_enabled_stored
+			&& $legacy_enabled
+			&& 'hide_if' === self::normalize_mode_value( $mode )
+			&& 'show_if' === self::normalize_mode_value( $visibility_mode )
+		) {
 			$visibility_mode = $mode;
 		}
 
