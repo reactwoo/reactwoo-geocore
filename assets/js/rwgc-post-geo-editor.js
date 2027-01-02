@@ -16,6 +16,27 @@
 	var Button = wp.components.Button;
 	var useEffect = wp.element.useEffect;
 
+	function isHideMode( value ) {
+		return value === 'hide_if' || value === 'hide';
+	}
+
+	function isShowMode( value ) {
+		return value === 'show_if' || value === 'show';
+	}
+
+	function resolvePostGeoMode( stored, legacy, splitEnabled ) {
+		if ( isHideMode( stored ) ) {
+			return 'hide_if';
+		}
+		if ( isShowMode( stored ) && splitEnabled ) {
+			return 'show_if';
+		}
+		if ( isHideMode( legacy ) && ! splitEnabled ) {
+			return 'hide_if';
+		}
+		return 'show_if';
+	}
+
 	function PostGeoPanel() {
 		var meta = config.meta || {};
 		var metaValues = useSelect( function ( select ) {
@@ -35,12 +56,16 @@
 			}
 		}
 
-		var countryMode =
-			metaValues[ meta.countryMode ] === 'hide_if' || metaValues[ meta.countryMode ] === 'hide'
-				? 'hide_if'
-				: 'show_if';
-		var visibilityMode =
-			metaValues[ meta.visibilityMode ] === 'hide_if' ? 'hide_if' : 'show_if';
+		var countryMode = resolvePostGeoMode(
+			metaValues[ meta.countryMode ],
+			metaValues[ meta.mode ],
+			countryOn && metaValues[ meta.countryEnabled ] === 'yes'
+		);
+		var visibilityMode = resolvePostGeoMode(
+			metaValues[ meta.visibilityMode ],
+			metaValues[ meta.mode ],
+			visibilityOn && metaValues[ meta.visibilityEnabled ] === 'yes'
+		);
 		var countries = Array.isArray( metaValues[ meta.countries ] ) ? metaValues[ meta.countries ] : [];
 		var portable = metaValues[ meta.portable ] || '';
 
@@ -128,6 +153,8 @@
 					],
 					onChange: function ( val ) {
 						updateMeta( meta.countryMode, val );
+						updateMeta( meta.mode, val === 'hide_if' ? 'hide' : 'show' );
+						updateMeta( meta.countryEnabled, 'yes' );
 					},
 				} ),
 			countryOn &&
@@ -197,6 +224,8 @@
 							],
 							onChange: function ( val ) {
 								updateMeta( meta.visibilityMode, val );
+								updateMeta( meta.mode, val === 'hide_if' ? 'hide' : 'show' );
+								updateMeta( meta.visibilityEnabled, 'yes' );
 							},
 						} ),
 					visibilityOn &&

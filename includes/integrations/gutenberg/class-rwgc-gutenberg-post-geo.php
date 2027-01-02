@@ -64,9 +64,7 @@ class RWGC_Gutenberg_Post_Geo {
 					'single'            => true,
 					'show_in_rest'      => true,
 					'auth_callback'     => array( __CLASS__, 'can_edit_meta' ),
-					'sanitize_callback' => static function ( $value ) {
-						return function_exists( 'rwgc_normalize_visibility_mode' ) ? rwgc_normalize_visibility_mode( $value ) : sanitize_key( (string) $value );
-					},
+					'sanitize_callback' => array( __CLASS__, 'sanitize_mode' ),
 				)
 			);
 			register_post_meta(
@@ -151,11 +149,31 @@ class RWGC_Gutenberg_Post_Geo {
 				'single'            => true,
 				'show_in_rest'      => true,
 				'auth_callback'     => array( __CLASS__, 'can_edit_meta' ),
-				'sanitize_callback' => static function ( $value ) {
-					return function_exists( 'rwgc_normalize_visibility_mode' ) ? rwgc_normalize_visibility_mode( $value ) : sanitize_key( (string) $value );
-				},
+				'sanitize_callback' => array( __CLASS__, 'sanitize_mode' ),
 			)
 		);
+	}
+
+	/**
+	 * Keep an unset mode empty so a Gutenberg save cannot turn a legacy hide into show_if.
+	 *
+	 * REST returns '' for a registered string meta key that was never stored. The
+	 * block editor then sends that empty value back with the rest of the meta
+	 * object. Mapping '' to show_if would persist a default the editor never chose
+	 * and skip the legacy `_rwgc_post_geo_mode` fallback.
+	 *
+	 * @param mixed $value Raw mode.
+	 * @return string Empty, show_if, or hide_if.
+	 */
+	public static function sanitize_mode( $value ) {
+		$raw = sanitize_key( (string) $value );
+		if ( '' === $raw ) {
+			return '';
+		}
+		if ( function_exists( 'rwgc_normalize_visibility_mode' ) ) {
+			return rwgc_normalize_visibility_mode( $raw );
+		}
+		return in_array( $raw, array( 'hide_if', 'hide', 'restrict', 'suppress' ), true ) ? 'hide_if' : 'show_if';
 	}
 
 	/**
